@@ -18,7 +18,6 @@ Dos decisiones de política encarnadas aquí:
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -39,6 +38,8 @@ from kipu_knowledge.adapters.sources.http_capture import (
     PoliteFetcher,
 )
 from kipu_knowledge.application.capture import store_capture
+from kipu_knowledge.application.evidence import new_span, record_assertion
+from kipu_knowledge.application.review_tasks import open_review_task
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain import normalization
 from kipu_knowledge.domain import web_context as wc
@@ -467,18 +468,17 @@ def _extract_mentions(
             if matched_by:
                 linked.append(mention)
             else:
-                session.add(
-                    m.ReviewTask(
-                        task_type=e.ReviewTaskType.WEB_MENTION_RESOLUTION,
-                        target_type="web_person_mention",
-                        target_id=mention.id,
-                        reason=(
-                            f"«{match}» coincide con una grafía de {person.preferred_name} "
-                            f"pero el documento web no aporta señal corroborante "
-                            f"(ni norma ingerida citada, ni cargo/entidad de una "
-                            f"asignación vigente en el mismo párrafo)"
-                        ),
-                    )
+                open_review_task(
+                    session,
+                    task_type=e.ReviewTaskType.WEB_MENTION_RESOLUTION,
+                    target_type="web_person_mention",
+                    target_id=mention.id,
+                    reason=(
+                        f"«{match}» coincide con una grafía de {person.preferred_name} "
+                        f"pero el documento web no aporta señal corroborante "
+                        f"(ni norma ingerida citada, ni cargo/entidad de una "
+                        f"asignación vigente en el mismo párrafo)"
+                    ),
                 )
                 tasks += 1
     session.flush()
@@ -610,15 +610,12 @@ def _paragraph_span(
     lo es del corpus oficial): la re-verificación re-extrae los párrafos de los
     bytes del CAS con el parser versionado y compara por índice y sha256.
     """
-    span = m.EvidenceSpan(
+    return new_span(
+        session,
         artifact_version_id=version.id,
         quoted_text=paragraph,
-        quoted_text_sha256=hashlib.sha256(paragraph.encode("utf-8")).hexdigest(),
-        locator_json={"paragraph_index": index, "parser_version": WEB_PARSER_VERSION},
+        locator={"paragraph_index": index, "parser_version": WEB_PARSER_VERSION},
     )
-    session.add(span)
-    session.flush()
-    return span
 
 
 def _assert_cited_acts(
@@ -655,22 +652,20 @@ def _assert_cited_acts(
         )
     ).scalars()
     for reference in reference_rows:
-        session.add(
-            m.Assertion(
-                extraction_run_id=run.id,
-                subject_type="person",
-                subject_id=person.id,
-                predicate=wc.CITES_OFFICIAL_ACT,
-                object_type="legal_document",
-                object_id=reference.target_document_id,
-                object_value_json={"target_number_raw": reference.target_number_raw},
-                confidence=0.9,
-                evidence_span_id=reference.evidence_span_id,
-                review_status=e.ReviewStatus.CANDIDATE,
-            )
+        record_assertion(
+            session,
+            extraction_run_id=run.id,
+            evidence_span_id=reference.evidence_span_id,
+            subject_type="person",
+            subject_id=person.id,
+            predicate=wc.CITES_OFFICIAL_ACT,
+            object_type="legal_document",
+            object_id=reference.target_document_id,
+            object_value={"target_number_raw": reference.target_number_raw},
+            confidence=0.9,
+            review_status=e.ReviewStatus.CANDIDATE,
         )
         count += 1
-    session.flush()
     return count
 
 

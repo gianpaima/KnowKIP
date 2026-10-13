@@ -17,7 +17,6 @@ escribe el resultado con evidencia citable:
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -28,6 +27,8 @@ from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.parsing.html_parser import publication_date_phrase
+from kipu_knowledge.application import evidence as evidence_rules
+from kipu_knowledge.application.evidence import new_span
 from kipu_knowledge.application.source_links import latest_html_version, verified_bytes
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.contracts import ArtifactStore
@@ -229,21 +230,17 @@ def build_publication_date_span(
     char_start: int,
     char_end: int,
 ) -> m.EvidenceSpan:
-    span = m.EvidenceSpan(
-        document_section_id=None,
+    return new_span(
+        session,
         artifact_version_id=artifact_version_id,
         char_start=char_start,
         char_end=char_end,
         quoted_text=phrase,
-        quoted_text_sha256=hashlib.sha256(phrase.encode("utf-8")).hexdigest(),
         # Los offsets son sobre el texto del artefacto decodificado en UTF-8, no
         # sobre una sección: la fecha la declara la página que publica el
         # dispositivo, fuera de div#x<código>.
-        locator_json={"kind": SPAN_KIND, "char_basis": "artifact_text_utf8"},
+        locator={"kind": SPAN_KIND, "char_basis": "artifact_text_utf8"},
     )
-    session.add(span)
-    session.flush()
-    return span
 
 
 def ensure_publication_date_span(
@@ -273,27 +270,25 @@ def ensure_publication_date_span(
     return build_publication_date_span(session, version.id, phrase, char_start, char_end)
 
 
-def record_assertion(
+def record_legal_effect_assertion(
     session: Session,
     event: m.PersonnelEvent,
     verdict: LegalEffectVerdict,
     evidence: m.EvidenceSpan,
     extraction_run_id: str,
 ) -> m.Assertion:
-    row = m.Assertion(
+    return evidence_rules.record_assertion(
+        session,
         extraction_run_id=extraction_run_id,
+        evidence_span_id=evidence.id,
         subject_type="personnel_event",
         subject_id=event.id,
         predicate=PREDICATE,
         object_type="date",
-        object_value_json=verdict.as_dict(),
+        object_value=verdict.as_dict(),
         confidence=1.0,
-        evidence_span_id=evidence.id,
         review_status=e.ReviewStatus.AUTO_ACCEPTED,
     )
-    session.add(row)
-    session.flush()
-    return row
 
 
 def latest_extraction_run(session: Session, doc: m.LegalDocument) -> m.ExtractionRun | None:
@@ -390,7 +385,7 @@ def backfill_legal_effect_dates(
             continue
 
         apply_verdict(session, event, verdict)
-        record_assertion(session, event, verdict, evidence, run.id)
+        record_legal_effect_assertion(session, event, verdict, evidence, run.id)
         detail = verdict.rationale
         review = ReviewService(session)
         for task in session.execute(

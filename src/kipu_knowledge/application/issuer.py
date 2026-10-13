@@ -28,7 +28,6 @@ poner y el resultado lo dice.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -37,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.db import models as m
+from kipu_knowledge.application.evidence import new_span
 from kipu_knowledge.application.source_links import verified_bytes
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.contracts import ArtifactStore
@@ -229,22 +229,19 @@ def ensure_document_issuer(
     if dry_run:
         return result(IssuerOutcome.LINKED, issuer_raw, f"[dry-run] citaría «{quoted}»")
 
-    span = m.EvidenceSpan(
-        document_section_id=None,
+    span = new_span(
+        session,
         artifact_version_id=listing_version_id,
         char_start=char_start,
         char_end=char_end,
         quoted_text=quoted,
-        quoted_text_sha256=hashlib.sha256(quoted.encode("utf-8")).hexdigest(),
-        locator_json={
+        locator={
             "kind": SPAN_KIND,
             "rule": RULE_VERSION,
             "char_basis": "artifact_text_utf8",
             "publication_code": code,
         },
     )
-    session.add(span)
-    session.flush()
 
     normalized = normalize_org_name(issuer_raw)
     linked = _resolve_issuer_org(session, normalized)

@@ -7,7 +7,6 @@ las secciones conservan el texto original).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from collections.abc import Sequence
@@ -31,14 +30,16 @@ from kipu_knowledge.application.corroboration import (
     bare_document_number,
     corroborate_recital,
 )
+from kipu_knowledge.application.evidence import new_span, record_assertion
 from kipu_knowledge.application.issuer import IssuerOutcome, ensure_document_issuer
 from kipu_knowledge.application.legal_effect import (
     apply_verdict,
     build_publication_date_span,
     publication_date_span,
-    record_assertion,
+    record_legal_effect_assertion,
     verdict_for_event,
 )
+from kipu_knowledge.application.review_tasks import open_review_task
 from kipu_knowledge.application.source_links import (
     get_or_create_official_gazette,
     latest_html_version,
@@ -862,7 +863,8 @@ class IngestService:
             if replacement is not None:
                 precedent.source_person_mention_id = replacement.id
                 continue
-            task = m.ReviewTask(
+            task = open_review_task(
+                session,
                 task_type=e.ReviewTaskType.ENTITY_RESOLUTION,
                 target_type="identity_precedent",
                 target_id=precedent.id,
@@ -874,8 +876,6 @@ class IngestService:
                 ),
                 priority=2,
             )
-            session.add(task)
-            session.flush()
             task_ids.append(task.id)
         self._precedents_to_repoint.clear()
         return task_ids
@@ -932,19 +932,16 @@ class _ResultPersister:
 
     def _evidence(self, ref: EvidenceRef) -> m.EvidenceSpan:
         section = self._sections[ref.section_index]
-        span = m.EvidenceSpan(
-            document_section_id=section.id,
+        return new_span(
+            self._s,
             artifact_version_id=self._version.id,
+            document_section_id=section.id,
             article_label=ref.article_label,
             char_start=ref.char_start,
             char_end=ref.char_end,
             quoted_text=ref.quoted_text,
-            quoted_text_sha256=hashlib.sha256(ref.quoted_text.encode("utf-8")).hexdigest(),
-            locator_json={"section_order_index": ref.section_index},
+            locator={"section_order_index": ref.section_index},
         )
-        self._s.add(span)
-        self._s.flush()
-        return span
 
     def _assert_(
         self,
@@ -959,21 +956,19 @@ class _ResultPersister:
         confidence: float = 0.95,
         status: e.ReviewStatus = e.ReviewStatus.AUTO_ACCEPTED,
     ) -> m.Assertion:
-        row = m.Assertion(
+        return record_assertion(
+            self._s,
             extraction_run_id=self._run.id,
+            evidence_span_id=evidence.id,
             subject_type=subject_type,
             subject_id=subject_id,
             predicate=predicate,
             object_type=object_type,
             object_id=object_id,
-            object_value_json=object_value,
+            object_value=object_value,
             confidence=confidence,
-            evidence_span_id=evidence.id,
             review_status=status,
         )
-        self._s.add(row)
-        self._s.flush()
-        return row
 
     def _task(
         self,
@@ -983,15 +978,14 @@ class _ResultPersister:
         reason: str,
         priority: int = 3,
     ) -> None:
-        task = m.ReviewTask(
+        task = open_review_task(
+            self._s,
             task_type=task_type,
             target_type=target_type,
             target_id=target_id,
             reason=reason,
             priority=priority,
         )
-        self._s.add(task)
-        self._s.flush()
         self._task_ids.append(task.id)
 
     # -- personas -------------------------------------------------------
@@ -1553,7 +1547,9 @@ class _ResultPersister:
                     basis=legal_verdict.basis,
                 )
             else:
-                record_assertion(self._s, event, legal_verdict, evidence_span, self._run.id)
+                record_legal_effect_assertion(
+                    self._s, event, legal_verdict, evidence_span, self._run.id
+                )
 
         if (
             extracted.effective_from.status == e.DateStatus.NOT_STATED

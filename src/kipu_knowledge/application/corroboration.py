@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.extraction import patterns as p
+from kipu_knowledge.application.evidence import record_assertion
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.normalization import normalize_position_label
 
@@ -308,20 +309,19 @@ def resolve_pending_affected(session: Session, *, dry_run: bool = False) -> list
             "repaired_at": datetime.now(UTC).isoformat(),
         }
         if old_assertion is not None:
-            replacement = m.Assertion(
+            replacement = record_assertion(
+                session,
                 extraction_run_id=old_assertion.extraction_run_id,
+                evidence_span_id=mention.evidence_span_id,
                 subject_type="personnel_event",
                 subject_id=event.id,
                 predicate="event_affects_person",
                 object_type="person_mention",
                 object_id=mention.id,
-                object_value_json=rationale,
+                object_value=rationale,
                 confidence=0.9,
-                evidence_span_id=mention.evidence_span_id,
                 review_status=e.ReviewStatus.AUTO_ACCEPTED,
             )
-            session.add(replacement)
-            session.flush()
             review.supersede(old_assertion.id, replacement.id)
         # 4) Cierre auditable de la tarea.
         review.decide(

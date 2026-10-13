@@ -18,7 +18,6 @@ solo propone; aquí se decide qué entra, con reglas mecánicas:
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -27,6 +26,7 @@ from sqlalchemy.orm import Session
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.extraction.web_llm import WebContextClaim, WebContextClassifier
 from kipu_knowledge.adapters.parsing.web_parser import WEB_PARSER_VERSION, parse_web_page
+from kipu_knowledge.application.evidence import new_span, record_assertion
 from kipu_knowledge.application.source_links import verified_bytes
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain import web_context as wc
@@ -125,34 +125,28 @@ def classify_web_document(
         session.flush()
         superseded = _supersede_previous_claims(session, version, person, run)
         for claim, paragraph_index in verified:
-            span = m.EvidenceSpan(
+            span = new_span(
+                session,
                 artifact_version_id=version.id,
                 quoted_text=claim.quote,
-                quoted_text_sha256=hashlib.sha256(claim.quote.encode("utf-8")).hexdigest(),
-                locator_json={
+                locator={
                     "paragraph_index": paragraph_index,
                     "parser_version": WEB_PARSER_VERSION,
                 },
             )
-            session.add(span)
-            session.flush()
-            session.add(
-                m.Assertion(
-                    extraction_run_id=run.id,
-                    subject_type="person",
-                    subject_id=person.id,
-                    predicate=claim.predicate,
-                    object_type=None,
-                    object_id=None,
-                    object_value_json=claim.data or None,
-                    # El techo lo pone la naturaleza de la fuente, no el modelo:
-                    # es lo que un medio afirma, verificado como cita, nada más.
-                    confidence=0.7,
-                    evidence_span_id=span.id,
-                    review_status=e.ReviewStatus.CANDIDATE,
-                )
+            record_assertion(
+                session,
+                extraction_run_id=run.id,
+                evidence_span_id=span.id,
+                subject_type="person",
+                subject_id=person.id,
+                predicate=claim.predicate,
+                object_value=claim.data or None,
+                # El techo lo pone la naturaleza de la fuente, no el modelo:
+                # es lo que un medio afirma, verificado como cita, nada más.
+                confidence=0.7,
+                review_status=e.ReviewStatus.CANDIDATE,
             )
-        session.flush()
 
     return ClassificationReport(
         web_document_id=web_document_id,

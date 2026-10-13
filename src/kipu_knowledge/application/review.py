@@ -270,7 +270,7 @@ class ReviewService:
                 "ejecuta `kipu apply-legal-effect-dates`, que la reconstruye desde los "
                 "bytes del CAS, antes de aplicar la regla desde el panel"
             )
-        le.record_assertion(self._s, event, verdict, evidence, run.id)
+        le.record_legal_effect_assertion(self._s, event, verdict, evidence, run.id)
 
     def _handle_set_legal_effect(
         self, task: m.ReviewTask, payload: dict[str, Any], decision: m.ReviewDecision

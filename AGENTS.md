@@ -101,7 +101,11 @@ uv run mypy
    `RETRY_PENDING` para `kipu retry-pending`.
 6. **Los identificadores personales no se publican.** El DNI sirve para resolver
    identidad; nunca se proyecta a RDF ni se expone por la API. `kipu:Person`
-   solo lleva información funcional pública. Excepción deliberada: la UI interna
+   solo lleva información funcional pública. Tampoco dentro del texto citado:
+   toda respuesta JSON de `/v1` pasa por `interfaces/api/privacy.py`, que
+   enmascara los identificadores ("DNI N° [reservado]") con las mismas
+   expresiones de la extracción y, por valor, los que el documento declaró en
+   tabla; el sha256 publicado sigue siendo el de la cita íntegra. Excepción deliberada: la UI interna
    de revisión (`/review/artifacts/{id}/raw`) sirve los bytes capturados tal
    cual —pueden contener DNI, porque la captura ES la evidencia— y por eso ese
    endpoint vive solo bajo `/review`, jamás en el API público `/v1`. Toda

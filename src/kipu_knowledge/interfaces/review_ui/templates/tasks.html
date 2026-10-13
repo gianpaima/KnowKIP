@@ -1,34 +1,75 @@
 {% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Tareas · {{ status | label }}{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div class="meta">
-    <span class="pill {{ 'pending' if status == 'PENDING' else 'resolved' }}">{{ status }}</span>
-    <span class="muted">{{ tasks | length }} tarea{{ "s" if tasks | length != 1 }}</span>
-  </div>
+<header class="page-head">
+  <p class="eyebrow">Revisión humana</p>
   <h1>Tareas de revisión</h1>
-</div>
+  <p class="lede">Identidades, fechas y conflictos que el sistema no resuelve solo. Cada
+  decisión queda firmada y nunca borra la extracción que la motivó.</p>
+</header>
 
-{% if not tasks %}
-<section class="card"><p class="muted" style="margin:0">No hay tareas en este estado.</p></section>
-{% else %}
-<div class="table-wrap">
-<table>
-  <thead>
-    <tr><th>Prio</th><th>Tipo</th><th>Objetivo</th><th>Motivo</th><th>Creada</th><th></th></tr>
-  </thead>
-  <tbody>
-  {% for t in tasks %}
-  <tr>
-    <td class="prio prio-{{ t.priority }} num">{{ t.priority }}</td>
-    <td><span class="chip">{{ t.task_type.value }}</span></td>
-    <td class="muted">{{ t.target_type }}</td>
-    <td>{{ t.reason }}</td>
-    <td class="muted num">{{ t.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
-    <td><a href="/review/tasks/{{ t.id }}">Revisar →</a></td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+{% if decided %}
+{% call ui.alert("ok", role="status") %}
+<p>Decisión registrada. <a href="/review/tasks/{{ decided }}">Ver la tarea resuelta</a>.</p>
+{% endcall %}
 {% endif %}
+
+<nav class="tabs mt-4" aria-label="Estado de las tareas">
+  {% for value in ["PENDING", "RESOLVED", "DISMISSED"] %}
+  <a href="/review?status={{ value }}"{% if status == value %} aria-current="page"{% endif %}>
+    {{ value | label }}s <span class="count">{{ status_counts.get(value, 0) }}</span>
+  </a>
+  {% endfor %}
+</nav>
+
+{% if type_counts %}
+<form class="filters" method="get" action="/review">
+  <input type="hidden" name="status" value="{{ status }}">
+  <div class="field">
+    <label for="task_type">Tipo de tarea</label>
+    <select id="task_type" name="task_type">
+      <option value="">Todos los tipos</option>
+      {% for value, count in type_counts | dictsort %}
+      <option value="{{ value }}"{% if value == task_type %} selected{% endif %}>{{ value | label }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn btn--secondary">Filtrar</button>
+  {% if task_type %}<a class="btn btn--ghost" href="/review?status={{ status }}">Quitar filtro</a>{% endif %}
+</form>
+{% endif %}
+
+<div class="mt-4">
+{% if not tasks %}
+  {{ ui.empty("No hay tareas en este estado.", "Cuando una ingesta abra tareas de revisión aparecerán aquí, ordenadas por prioridad.") }}
+{% else %}
+  <div class="table-wrap">
+  <table class="table">
+    <caption class="visually-hidden">Tareas {{ status | label | lower }}s, por prioridad y antigüedad</caption>
+    <thead>
+      <tr>
+        <th scope="col">Prioridad</th>
+        <th scope="col">Tipo</th>
+        <th scope="col">Motivo</th>
+        <th scope="col">Creada</th>
+        <th scope="col"><span class="visually-hidden">Acción</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for t in tasks %}
+    <tr>
+      <td>{{ ui.priority(t.priority) }}</td>
+      <td>{{ ui.badge(t.task_type, plain=true) }}<br><span class="muted xsmall">{{ t.target_type }}</span></td>
+      <td>{{ t.reason }}</td>
+      <td class="muted nowrap"><time datetime="{{ t.created_at.isoformat() }}">{{ t.created_at.strftime("%Y-%m-%d %H:%M") }}</time></td>
+      <td class="col-action"><a class="link-arrow" href="/review/tasks/{{ t.id }}">Revisar →<span class="visually-hidden"> tarea de {{ t.task_type | label | lower }} creada el {{ t.created_at.strftime("%Y-%m-%d %H:%M") }}</span></a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ ui.pagination(page, "tareas") }}
+{% endif %}
+</div>
 {% endblock %}

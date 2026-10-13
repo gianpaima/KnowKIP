@@ -1,0 +1,41 @@
+{% import "_macros.html" as ui %}
+<section id="person-results" class="stack mt-5" aria-live="polite" aria-label="Resultados de la búsqueda">
+{% if query %}
+  {% if not hits %}
+  {% call ui.empty("Ninguna ficha responde a «" ~ query ~ "».") %}
+    <p>Eso significa que ningún documento <em>ya ingerido</em> nombra así a nadie. No significa que
+    la persona no exista ni que no haya actos sobre ella: este sistema solo conoce lo que ha capturado.</p>
+  {% endcall %}
+  {% else %}
+  <div class="stack--tight">
+    <h2>{{ hits | length }} {{ hits | length | plural("ficha candidata", "fichas candidatas") }}</h2>
+    <p class="muted small">Cada resultado es una ficha distinta. Que dos aparezcan juntas no afirma
+    que sean la misma persona; el sistema nunca vincula dos menciones por el solo hecho de que el
+    nombre coincida.</p>
+  </div>
+
+  {% for hit in hits %}
+  <article class="card">
+    <div class="card__head">
+      <h3><a href="/review/persons/{{ hit.person_id }}">{{ hit.preferred_name }}</a></h3>
+      {% if hit.status != 'ACTIVE' %}<span class="tag">{{ hit.status }}</span>{% endif %}
+    </div>
+    <p class="muted small">
+      {{ hit.documents }} {{ hit.documents | plural("documento") }} ·
+      {{ hit.appointments }} {{ hit.appointments | plural("período") }} en cargos que un acto le atribuye
+    </p>
+    {% if hit.persons_sharing_spelling > 1 %}
+    {% call ui.alert("warn") %}
+    <p>La grafía «{{ hit.matched_aliases | join('», «') }}» responde a {{ hit.persons_sharing_spelling }}
+    fichas distintas. El sistema no ha decidido si son la misma persona: decidirlo exige una señal
+    independiente del nombre.</p>
+    {% endcall %}
+    {% endif %}
+    <p class="muted small">Grafías: {{ hit.aliases | join(' · ') }}</p>
+  </article>
+  {% endfor %}
+  {% endif %}
+{% else %}
+  <p class="muted small">Los resultados aparecen mientras escribes. Sin JavaScript, pulsa «Buscar».</p>
+{% endif %}
+</section>

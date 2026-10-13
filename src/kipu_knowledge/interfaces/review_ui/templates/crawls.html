@@ -1,61 +1,73 @@
 {% extends "base.html" %}
-{% block title %}Kipu Knowledge — Estado de ingestas{% endblock %}
+{% import "_macros.html" as ui %}
+{% block title %}Estado de ingestas{% endblock %}
 {% block content %}
-<section class="page-head">
+<header class="page-head">
+  <p class="eyebrow">Recolección diaria</p>
   <h1>Estado de ingestas diarias</h1>
-  <p class="lede">Últimas 50 corridas registradas por el recolector. Una corrida fallida conserva su diagnóstico; los dispositivos pendientes se reintentan de forma explícita.</p>
-</section>
+  <p class="lede">Últimas 50 corridas registradas por el recolector. Una corrida fallida conserva su
+  diagnóstico; los dispositivos pendientes se reintentan de forma explícita
+  (<code>kipu retry-pending</code>).</p>
+</header>
 
 {% if not rows %}
-<div class="card"><p style="margin:0">Todavía no hay corridas registradas.</p></div>
+{{ ui.empty("Todavía no hay corridas registradas.", "Ejecuta kipu ingest-date --date AAAA-MM-DD para recolectar una fecha.") }}
 {% endif %}
 
 <div class="stack">
 {% for row in rows %}
   {% set run = row.run %}
   {% set params = run.parameters or {} %}
-  <article class="card">
-    <div class="preview-head">
-      <div>
-        <h2 style="margin-bottom:.25rem">{{ params.get("publication_date", "fecha no registrada") }} · {{ params.get("series", "NL") }}</h2>
-        <span class="pill {{ 'resolved' if run.status == 'COMPLETED' else 'pending' }}">{{ run.status }}</span>
+  <article class="card" aria-labelledby="run-{{ run.id }}">
+    <div class="card__head">
+      <div class="cluster">
+        <h2 id="run-{{ run.id }}">{{ params.get("publication_date", "fecha no registrada") }} · {{ params.get("series", "NL") }}</h2>
+        {{ ui.badge(run.status) }}
       </div>
-      <span class="muted"><code>{{ run.id }}</code></span>
+      <span class="muted xsmall"><code>{{ run.id }}</code></span>
     </div>
-    <p class="muted">
-      Inicio: {{ run.started_at.strftime("%Y-%m-%d %H:%M:%S") }}
-      {% if run.completed_at %} · Fin: {{ run.completed_at.strftime("%Y-%m-%d %H:%M:%S") }}{% else %} · En ejecución{% endif %}
+    <p class="muted small">
+      Inicio: <time datetime="{{ run.started_at.isoformat() }}">{{ run.started_at.strftime("%Y-%m-%d %H:%M:%S") }}</time>
+      {% if run.completed_at %} · Fin: <time datetime="{{ run.completed_at.isoformat() }}">{{ run.completed_at.strftime("%Y-%m-%d %H:%M:%S") }}</time>{% else %} · En ejecución{% endif %}
       · Recolector: {{ run.crawler_version }}
     </p>
 
-    {% if run.error_summary %}<p class="warn"><strong>Error:</strong> {{ run.error_summary }}</p>{% endif %}
+    {% if run.error_summary %}
+    {% call ui.alert("danger", title="Error de la corrida") %}<p>{{ run.error_summary }}</p>{% endcall %}
+    {% endif %}
 
-    <p>
-      <strong>{{ row.total }}</strong> dispositivos vistos
-      · <strong>{{ row.counts.get("INGESTED", 0) }}</strong> ingeridos
-      · <strong>{{ row.counts.get("ALREADY_PRESENT", 0) }}</strong> ya existentes
-      · <strong>{{ row.counts.get("SKIPPED_NOT_RELEVANT", 0) }}</strong> excluidos
-      · <strong>{{ row.counts.get("RETRY_PENDING", 0) + row.counts.get("INGESTED_PDF_PENDING", 0) }}</strong> pendientes
-      · <strong>{{ row.counts.get("FAILED", 0) }}</strong> fallidos
-    </p>
+    <ul class="stats" aria-label="Resumen de la corrida">
+      <li class="stat"><strong>{{ row.total }}</strong> <span>dispositivos vistos</span></li>
+      <li class="stat stat--ok"><strong>{{ row.counts.get("INGESTED", 0) }}</strong> <span>ingeridos</span></li>
+      <li class="stat"><strong>{{ row.counts.get("ALREADY_PRESENT", 0) }}</strong> <span>ya existentes</span></li>
+      <li class="stat"><strong>{{ row.counts.get("SKIPPED_NOT_RELEVANT", 0) }}</strong> <span>excluidos</span></li>
+      <li class="stat{% if row.pending %} stat--warn{% endif %}"><strong>{{ row.pending }}</strong> pendientes</li>
+      <li class="stat{% if row.counts.get('FAILED', 0) %} stat--danger{% endif %}"><strong>{{ row.counts.get("FAILED", 0) }}</strong> <span>fallidos</span></li>
+    </ul>
+
     {% if row.empty_relevant %}
-      <p class="warn">{{ row.empty_relevant }} dispositivo(s) relevante(s) no produjeron eventos de personal.</p>
+    {% call ui.alert("warn") %}<p>{{ row.empty_relevant }} dispositivo(s) relevante(s) no produjeron eventos de personal.
+    No es un fallo de captura —el texto está íntegro—: es un hueco del extractor.</p>{% endcall %}
     {% endif %}
 
     {% if row["items"] %}
     <details>
-      <summary>Ver detalle de dispositivos</summary>
+      <summary>Ver detalle de los {{ row.total }} dispositivos</summary>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>Código</th><th>Relevancia</th><th>Estado</th><th>Eventos</th><th>Resultado</th></tr></thead>
+        <table class="table">
+          <caption class="visually-hidden">Dispositivos de la corrida del {{ params.get("publication_date", "") }}</caption>
+          <thead><tr>
+            <th scope="col">Código</th><th scope="col">Relevancia</th><th scope="col">Estado</th>
+            <th scope="col" class="num">Eventos</th><th scope="col">Resultado</th>
+          </tr></thead>
           <tbody>
           {% for item in row["items"] %}
             <tr>
-              <td>{% if item.canonical_url %}<a href="{{ item.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ item.publication_code }}</a>{% else %}{{ item.publication_code }}{% endif %}</td>
-              <td><span class="chip">{{ item.relevance.value }}</span></td>
-              <td><span class="chip">{{ item.status.value }}</span></td>
+              <td class="nowrap">{% if item.canonical_url %}<a href="{{ item.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ item.publication_code }}</a>{% else %}{{ item.publication_code }}{% endif %}</td>
+              <td>{{ ui.badge(item.relevance, plain=true) }}</td>
+              <td>{{ ui.badge(item.status) }}</td>
               <td class="num">{{ item.events_extracted if item.events_extracted is not none else "—" }}</td>
-              <td>{{ item.outcome_detail or item.last_error or "—" }}</td>
+              <td class="wrap-anywhere">{{ item.outcome_detail or item.last_error or "—" }}</td>
             </tr>
           {% endfor %}
           </tbody>

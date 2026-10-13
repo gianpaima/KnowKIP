@@ -8,6 +8,7 @@ from datetime import date
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,7 @@ from kipu_knowledge.application.source_links import official_publication_item
 from kipu_knowledge.bootstrap import build_search_backend
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.normalization import normalize_person_name
+from kipu_knowledge.interfaces import review_ui
 from kipu_knowledge.interfaces.api.deps import get_db
 from kipu_knowledge.interfaces.api.serializers import (
     assertion_payload,
@@ -34,7 +36,6 @@ from kipu_knowledge.interfaces.api.serializers import (
     document_payload,
     event_payload,
 )
-from kipu_knowledge.interfaces.review_ui.routes import router as review_ui_router
 from kipu_knowledge.logging_config import configure_logging
 
 
@@ -54,7 +55,13 @@ app = FastAPI(
     ),
     lifespan=_lifespan,
 )
-app.include_router(review_ui_router)
+review_ui.install(app)
+
+
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    """La raíz lleva a la mesa de revisión; la API está documentada en /docs."""
+    return RedirectResponse(url="/review", status_code=307)
 
 
 @app.get("/health")

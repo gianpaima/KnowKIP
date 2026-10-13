@@ -1,0 +1,71 @@
+{% import "_macros.html" as ui %}
+<section id="dispatch-region" class="stack" aria-live="polite">
+  <div class="cluster">
+    {{ ui.badge("ENTITY_RESOLUTION", plain=true) }}
+    <span class="muted small">{{ rows | length }} {{ rows | length | plural("despachable") }}
+    {% if multi_candidate_count %} · {{ multi_candidate_count }} con varios candidatos (revisión una a una){% endif %}</span>
+  </div>
+
+  {% if message %}
+  {% call ui.alert("ok", role="status") %}<p class="ok">{{ message }}</p>{% endcall %}
+  {% endif %}
+  {% if error %}
+  {% call ui.alert("danger", role="alert") %}<p>{{ error }}</p>{% endcall %}
+  {% endif %}
+
+  {% if not rows %}
+  {{ ui.empty("No hay menciones con candidata única pendientes.", "Las que tienen más de una ficha candidata se revisan una a una desde la lista de tareas.") }}
+  {% else %}
+  <form method="post" action="/review/dispatch"
+        hx-post="/review/dispatch" hx-target="#dispatch-region" hx-swap="outerHTML">
+    <div class="table-wrap">
+    <table class="table">
+      <caption class="visually-hidden">Menciones con una única ficha candidata</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="col-check">
+            <input type="checkbox" data-select-all="task_id" hidden disabled aria-label="Marcar todas las filas">
+          </th>
+          <th scope="col">Mención</th>
+          <th scope="col">Cargo declarado junto al nombre</th>
+          <th scope="col">Documento</th>
+          <th scope="col">Ficha candidata</th>
+          <th scope="col">Cargo conocido de la ficha</th>
+          <th scope="col"><span class="visually-hidden">Revisión individual</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="col-check"><input type="checkbox" id="row-{{ r.task.id }}" name="task_id" value="{{ r.task.id }}"
+            aria-label="Vincular «{{ r.mention.text_raw }}» con {{ r.person.preferred_name }}"></td>
+        <td><label for="row-{{ r.task.id }}"><strong>{{ r.mention.text_raw }}</strong></label></td>
+        <td class="muted">{{ r.mention.role_context_raw or "—" }}</td>
+        <td class="muted">{{ r.document_number or "?" }}{% if r.publication_code %} · <span class="chip">{{ r.publication_code }}</span>{% endif %}</td>
+        <td><a href="/review/persons/{{ r.person.id }}">{{ r.person.preferred_name }}</a></td>
+        <td class="muted">{{ r.known_role or "—" }}</td>
+        <td class="col-action"><a href="/review/tasks/{{ r.task.id }}">una a una →<span class="visually-hidden"> {{ r.mention.text_raw }}</span></a></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="card mt-4">
+      <div class="form">
+        <div class="field">
+          <label for="dispatch-reviewer">Revisor (firma de cada vinculación)</label>
+          <input type="text" id="dispatch-reviewer" name="reviewer" value="{{ reviewer }}"
+                 placeholder="nombre o correo de quien revisa" required autocomplete="name">
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn">
+            <span class="spinner" aria-hidden="true"></span>
+            Despachar las marcadas
+          </button>
+          <span class="muted small" aria-live="polite"><span data-selected-count>0</span> marcada(s)</span>
+        </div>
+      </div>
+    </div>
+  </form>
+  {% endif %}
+</section>

@@ -1,0 +1,99 @@
+{# Componentes compartidos de la mesa de revisión. Importar con:
+   {% import "_macros.html" as ui %} #}
+
+{# Estado legible con su tono; el código del enum queda en title para cruzarlo
+   con la API o los registros. #}
+{% macro badge(value, plain=false) -%}
+{%- set t = value | tone -%}
+<span class="badge{% if t != 'neutral' %} badge--{{ t }}{% endif %}{% if plain %} badge--plain{% endif %}" title="{{ value | code }}">{{ value | label }}</span>
+{%- endmacro %}
+
+{% macro priority(level) -%}
+<span class="priority{% if level <= 2 %} priority--high{% endif %}" title="Prioridad {{ level }} (1 es la máxima)">{{ level }}</span>
+{%- endmacro %}
+
+{% macro copy(value, text="copiar") -%}
+<button type="button" class="copy" data-copy="{{ value }}" hidden aria-label="Copiar {{ value }}">{{ text }}</button>
+{%- endmacro %}
+
+{% macro alert(kind="info", title=none, role=none) -%}
+<div class="alert alert--{{ kind }}"{% if role %} role="{{ role }}"{% endif %}>
+  {% if title %}<p class="alert__title">{{ title }}</p>{% endif %}
+  {{ caller() }}
+</div>
+{%- endmacro %}
+
+{% macro empty(title, text=none) -%}
+<div class="empty">
+  <p class="empty__title">{{ title }}</p>
+  {% if text %}<p>{{ text }}</p>{% endif %}
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</div>
+{%- endmacro %}
+
+{# Cita literal de una evidencia del expediente, con enlace a la captura. #}
+{% macro evidence(ev) -%}
+{% if ev %}
+<blockquote class="evidence">
+  {%- if ev.article_label %}<span class="chip">{{ ev.article_label }}</span> {% endif -%}
+  «{{ ev.quoted_text }}»
+  <span class="evidence__foot"><a href="/review/artifacts/{{ ev.artifact_version_id }}/raw" target="_blank" rel="noopener noreferrer">ver la captura original ↗</a></span>
+</blockquote>
+{% endif %}
+{%- endmacro %}
+
+{# Cita de una mención en la página de tarea: participante de un evento u
+   origen de una entidad canónica. Si el span dejó de anclar se advierte en vez
+   de resaltar un fragmento equivocado. #}
+{% macro cite(item) -%}
+{% if item.evidence and not item.intact %}
+<div class="alert alert--warn" role="note"><p>Integridad: la cita de esta mención ya no coincide con el
+texto de su sección; no se resalta para no señalar texto equivocado.</p></div>
+{% elif item.highlight %}
+<div class="evidence">{{ item.highlight[0] }}<mark>{{ item.highlight[1] }}</mark>{{ item.highlight[2] }}</div>
+{% elif item.evidence %}
+<div class="evidence">{{ item.evidence.quoted_text }}</div>
+{% endif %}
+{%- endmacro %}
+
+{# Documento citado en el expediente. #}
+{% macro doc_link(doc) -%}
+{%- if doc -%}
+<span class="chip">{{ doc.publication_code }}</span>
+{% if doc.document_type_raw %}{{ doc.document_type_raw }} {% endif %}{{ doc.number_raw }}
+{%- if doc.published_on %} · publicado {{ doc.published_on }}{% endif %}
+{%- if doc.canonical_url %} · <a href="{{ doc.canonical_url }}" target="_blank" rel="noopener noreferrer">ver en la fuente ↗</a>{% endif -%}
+{%- if doc.title_raw %}<br><span class="muted">«{{ doc.title_raw }}»</span>{% endif -%}
+{%- else -%}
+<span class="muted">sin documento asociado</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# Fecha con su fundamento: expresada por el documento o determinada por norma.
+   Si no consta se dice, nunca se rellena (regla 1). #}
+{% macro date_basis(value, basis, legal_basis, stated) -%}
+{%- if value -%}
+<strong>{{ value }}</strong>
+{% if basis == 'legal_rule' %}
+<span class="badge badge--info badge--plain">determinada por norma</span>
+{%- if legal_basis and legal_basis.norm %} <span class="muted">({{ legal_basis.norm }}{% if legal_basis.article %}, {{ legal_basis.article }}{% endif %})</span>{% endif %}
+{% else %}
+<span class="badge badge--plain">declarada en el documento</span>
+{% endif %}
+{%- else -%}
+<span class="muted">no consta ({{ stated | label }})</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro pagination(page, noun="resultados") -%}
+{% if page.total > page.size %}
+<nav class="pagination" aria-label="Paginación">
+  <span>{{ page.first_item }}–{{ page.last_item }} de {{ page.total }} {{ noun }}</span>
+  <span class="pagination__links">
+    {% if page.prev_url %}<a class="btn btn--secondary btn--sm" href="{{ page.prev_url }}" rel="prev">← Anterior</a>{% endif %}
+    <span class="muted">Página {{ page.number }} de {{ page.last }}</span>
+    {% if page.next_url %}<a class="btn btn--secondary btn--sm" href="{{ page.next_url }}" rel="next">Siguiente →</a>{% endif %}
+  </span>
+</nav>
+{% endif %}
+{%- endmacro %}

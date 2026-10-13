@@ -1,31 +1,62 @@
 {% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Historial de decisiones{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div class="meta"><span class="muted">{{ rows | length }} {{ "decisiones" if rows | length != 1 else "decisión" }}</span></div>
+<header class="page-head">
+  <p class="eyebrow">Auditoría</p>
   <h1>Historial de decisiones</h1>
-</div>
+  <p class="lede">Toda decisión humana queda registrada con su revisor, sus notas y la tarea que la motivó.
+  Ninguna borra la extracción original.</p>
+</header>
 
+<form class="filters" method="get" action="/review/history">
+  <div class="field">
+    <label for="history-reviewer">Revisor</label>
+    <input type="search" id="history-reviewer" name="reviewer" value="{{ reviewer }}" placeholder="nombre o correo">
+  </div>
+  <div class="field">
+    <label for="history-action">Decisión</label>
+    <select id="history-action" name="action">
+      <option value="">Todas</option>
+      {% for a in actions %}
+      <option value="{{ a.value }}"{% if a.value == action %} selected{% endif %}>{{ a | label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="btn btn--secondary">Filtrar</button>
+  {% if reviewer or action %}<a class="btn btn--ghost" href="/review/history">Quitar filtros</a>{% endif %}
+</form>
+
+<p class="muted small mt-4">{{ page.total }} {{ page.total | plural("decisión", "decisiones") }}</p>
+
+<div class="mt-2">
 {% if not rows %}
-<section class="card"><p class="muted" style="margin:0">Aún no se ha registrado ninguna decisión.</p></section>
+  {{ ui.empty("Aún no se ha registrado ninguna decisión." if not (reviewer or action) else "Ninguna decisión coincide con el filtro.") }}
 {% else %}
-<div class="table-wrap">
-<table>
-  <thead>
-    <tr><th>Fecha</th><th>Acción</th><th>Revisor</th><th>Tarea</th><th>Motivo original</th><th>Notas</th></tr>
-  </thead>
-  <tbody>
-  {% for decision, task in rows %}
-  <tr>
-    <td class="muted num">{{ decision.decided_at.strftime("%Y-%m-%d %H:%M") }}</td>
-    <td>{{ decision.action.value }}</td>
-    <td>{{ decision.reviewer or "—" }}</td>
-    <td><a href="/review/tasks/{{ task.id }}"><span class="chip">{{ task.task_type.value }}</span></a></td>
-    <td>{{ task.reason }}</td>
-    <td>{{ decision.notes or "—" }}</td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
+  <div class="table-wrap">
+  <table class="table">
+    <caption class="visually-hidden">Decisiones, de la más reciente a la más antigua</caption>
+    <thead>
+      <tr>
+        <th scope="col">Fecha</th><th scope="col">Decisión</th><th scope="col">Revisor</th>
+        <th scope="col">Tarea</th><th scope="col">Motivo original</th><th scope="col">Notas</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for decision, task in rows %}
+    <tr>
+      <td class="muted nowrap"><time datetime="{{ decision.decided_at.isoformat() }}">{{ decision.decided_at.strftime("%Y-%m-%d %H:%M") }}</time></td>
+      <td>{{ ui.badge(decision.action, plain=true) }}</td>
+      <td>{{ decision.reviewer or "—" }}</td>
+      <td><a href="/review/tasks/{{ task.id }}">{{ task.task_type | label }}</a></td>
+      <td>{{ task.reason }}</td>
+      <td>{{ decision.notes or "—" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ ui.pagination(page, "decisiones") }}
 {% endif %}
+</div>
 {% endblock %}

@@ -30,6 +30,8 @@ from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.normalization import normalize_person_name
 from kipu_knowledge.interfaces import review_ui
 from kipu_knowledge.interfaces.api.deps import get_db
+from kipu_knowledge.interfaces.api.privacy import RedactingJSONResponse
+from kipu_knowledge.interfaces.api.schemas import DecisionRequest
 from kipu_knowledge.interfaces.api.serializers import (
     assertion_payload,
     assignment_payload,
@@ -54,6 +56,8 @@ app = FastAPI(
         "responder, incertidumbre explicable en lugar de datos inventados."
     ),
     lifespan=_lifespan,
+    # Regla 6: toda respuesta JSON pasa por la redacción de identificadores.
+    default_response_class=RedactingJSONResponse,
 )
 review_ui.install(app)
 
@@ -395,21 +399,21 @@ def list_identity_precedents(
 @app.post("/v1/review-tasks/{task_id}/decisions")
 def decide_review_task(
     task_id: str,
-    body: dict[str, Any],
+    body: DecisionRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        action = e.DecisionAction(body.get("action", ""))
+        action = e.DecisionAction(body.action)
     except ValueError as exc:
-        raise HTTPException(422, f"Acción inválida: {body.get('action')}") from exc
+        raise HTTPException(422, f"Acción inválida: {body.action}") from exc
     service = ReviewService(db)
     try:
         decision = service.decide(
             task_id,
             action,
-            reviewer=body.get("reviewer"),
-            payload=body.get("payload"),
-            notes=body.get("notes"),
+            reviewer=body.reviewer,
+            payload=body.payload,
+            notes=body.notes,
         )
     except ReviewError as exc:
         raise HTTPException(422, str(exc)) from exc

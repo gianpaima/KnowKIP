@@ -229,3 +229,19 @@ def test_task_list_paginates_and_filters(api_client, ingested_session):
     assert selected == [some_type.value]
     # Una página fuera de rango no rompe: muestra la última.
     assert api_client.get("/review?page=999").status_code == 200
+
+
+def test_vendored_htmx_matches_its_recorded_hash():
+    """La copia versionada de htmx es la anotada: nadie la editó a mano."""
+    import hashlib
+    import re
+    from pathlib import Path
+
+    from kipu_knowledge.interfaces.review_ui.rendering import STATIC_DIR
+
+    vendor = Path(STATIC_DIR) / "vendor"
+    readme = (vendor / "README.md").read_text(encoding="utf-8")
+    recorded = re.search(r"`htmx\.min\.js`.*?`([0-9a-f]{64})`", readme)
+    assert recorded, "el README de vendor debe anotar el sha256 de htmx"
+    actual = hashlib.sha256((vendor / "htmx.min.js").read_bytes()).hexdigest()
+    assert actual == recorded.group(1)

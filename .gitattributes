@@ -1,0 +1,2 @@
+# Dependencias de terceros: bytes exactos (su sha256 está anotado en el README).
+src/kipu_knowledge/interfaces/review_ui/static/vendor/*.js -text

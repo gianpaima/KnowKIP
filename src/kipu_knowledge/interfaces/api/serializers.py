@@ -13,7 +13,47 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.db import models as m
+from kipu_knowledge.adapters.extraction.patterns import (
+    IDENTIFIER_MASK,
+    redact_person_identifiers,
+)
 from kipu_knowledge.application.legal_effect import determined_payload
+
+
+def _declared_identifier_values(session: Session, document_id: str | None) -> list[str]:
+    """Valores de identificador que el documento declaró (raw y normalizado).
+
+    En un colectivo en tabla el DNI va en su propia columna, sin la etiqueta
+    "DNI" al lado: la expresión no lo reconoce en el texto, pero la extracción
+    sí lo registró. Se redacta por valor, del más largo al más corto.
+    """
+    if document_id is None:
+        return []
+    rows = session.execute(
+        select(m.PersonIdentifier.value_raw, m.PersonIdentifier.value_normalized)
+        .join(m.PersonMention, m.PersonMention.id == m.PersonIdentifier.person_mention_id)
+        .where(m.PersonMention.legal_document_id == document_id)
+    ).all()
+    values = {value for row in rows for value in row if value}
+    return sorted(values, key=len, reverse=True)
+
+
+def public_text(text: str, declared: list[str]) -> tuple[str, bool]:
+    """Texto apto para /v1: identificadores enmascarados por patrón y por valor."""
+    redacted, changed = redact_person_identifiers(text)
+    for value in declared:
+        if value in redacted:
+            redacted = redacted.replace(value, IDENTIFIER_MASK)
+            changed = True
+    return redacted, changed
+
+
+def _document_of_version(session: Session, artifact_version_id: str) -> str | None:
+    return session.execute(
+        select(m.LegalDocument.id).where(
+            m.LegalDocument.parsed_from_artifact_version_id == artifact_version_id
+        )
+    ).scalar_one_or_none()
 
 
 def evidence_payload(session: Session, evidence_span_id: str | None) -> dict[str, Any] | None:
@@ -22,10 +62,17 @@ def evidence_payload(session: Session, evidence_span_id: str | None) -> dict[str
     span = session.get(m.EvidenceSpan, evidence_span_id)
     if span is None:
         return None
+    # Regla 6: la cita pública lleva los identificadores enmascarados. El sha256
+    # es el de la cita íntegra, verificable contra la captura en /review.
+    declared = _declared_identifier_values(
+        session, _document_of_version(session, span.artifact_version_id)
+    )
+    quoted_text, redacted = public_text(span.quoted_text, declared)
     return {
         "evidence_span_id": span.id,
         "article_label": span.article_label,
-        "quoted_text": span.quoted_text,
+        "quoted_text": quoted_text,
+        "quoted_text_redacted": redacted,
         "quoted_text_sha256": span.quoted_text_sha256,
         "char_start": span.char_start,
         "char_end": span.char_end,
@@ -54,13 +101,15 @@ def document_payload(
         "artifact_sha256": version.sha256 if version else None,
     }
     if detail:
+        declared = _declared_identifier_values(session, doc.id)
         payload["sections"] = [
             {
                 "id": s.id,
                 "section_type": str(s.section_type),
                 "label": s.label_raw,
                 "order_index": s.order_index,
-                "text": s.text_raw,
+                # Regla 6: el texto público no lleva identificadores personales.
+                "text": public_text(s.text_raw, declared)[0],
             }
             for s in session.execute(
                 select(m.DocumentSection)

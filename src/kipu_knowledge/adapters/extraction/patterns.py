@@ -585,6 +585,35 @@ def extract_person_identifiers(text: str) -> list[tuple[str, str, int, int]]:
     return sorted(found, key=lambda item: item[2])
 
 
+# Lo que se publica en lugar del valor de un identificador (regla 6). Se conserva
+# la etiqueta ("DNI N° [reservado]") para que la cita siga leyéndose como tal.
+IDENTIFIER_MASK = "[reservado]"
+
+
+def redact_person_identifiers(text: str) -> tuple[str, bool]:
+    """Sustituye el valor de cada identificador declarado por `IDENTIFIER_MASK`.
+
+    Usa exactamente las mismas expresiones que la extracción: lo que el sistema
+    reconoce como identificador es lo que oculta. Devuelve el texto y si cambió.
+    """
+    changed = False
+
+    def mask(match: re.Match[str]) -> str:
+        nonlocal changed
+        changed = True
+        offset = match.start()
+        whole = match.group(0)
+        return (
+            whole[: match.start("value") - offset]
+            + IDENTIFIER_MASK
+            + whole[match.end("value") - offset :]
+        )
+
+    for pattern in (_DNI_RE, _CE_RE):
+        text = pattern.sub(mask, text)
+    return text, changed
+
+
 # "NOMBRE APELLIDO, identificado con DNI N° 23952017" dentro del grupo de
 # nombre de un patrón resolutivo: la cláusula declara el documento, no forma
 # parte del nombre. Se recorta de la mención; el identificador no se pierde

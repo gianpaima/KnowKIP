@@ -473,3 +473,38 @@ def test_device_listed_under_another_date_is_not_ingested(session, store, daily_
     assert result.counts() == {"FAILED": 1}
     assert "2026-08-03" in result.items[0].detail
     assert adapter.fetched == []
+
+
+def test_an_unclassified_exception_is_failed_and_logged_not_hidden_as_transient(
+    session, store, daily_kit, caplog
+):
+    """Un bug (KeyError, AttributeError…) no mejora por reintentar.
+
+    Antes caía en RETRY_PENDING y se reintentaba indefinidamente, indistinguible
+    de un 5xx pasajero. Ahora es FAILED, con la traza completa en el log.
+    """
+    adapter = daily_kit.adapter(
+        [daily_kit.listing(daily_kit.catalogue, total=4)],
+        fail_codes={"2540861-1": KeyError("campo_que_no_existe")},
+    )
+    with caplog.at_level("ERROR", logger="kipu_knowledge"):
+        result = DailyIngestService(session, store, adapter=adapter).run(
+            daily_kit.run_date, capture_pdf=False
+        )
+    assert result.counts()["FAILED"] == 1
+    assert "RETRY_PENDING" not in result.counts()
+    logged = [r for r in caplog.records if r.levelname == "ERROR" and r.exc_info]
+    assert logged, "la excepción no clasificada debe dejar su traza en el log"
+    assert isinstance(logged[0].exc_info[1], KeyError)
+
+
+def test_local_io_failure_stays_retryable(session, store, daily_kit):
+    """E/S del almacén o del socket es infraestructura: se reintenta aparte."""
+    adapter = daily_kit.adapter(
+        [daily_kit.listing(daily_kit.catalogue, total=4)],
+        fail_codes={"2540861-1": ConnectionResetError("conexión reiniciada")},
+    )
+    result = DailyIngestService(session, store, adapter=adapter).run(
+        daily_kit.run_date, capture_pdf=False
+    )
+    assert result.counts()["RETRY_PENDING"] == 1

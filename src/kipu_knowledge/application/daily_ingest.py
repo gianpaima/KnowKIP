@@ -531,6 +531,7 @@ class DailyIngestService:
                 relevance,
                 f"{detail}; PDF no respaldado: {pdf_detail}",
                 events,
+                pdf_backup_failed=True,
             )
         return self._settle(
             row,
@@ -596,10 +597,16 @@ class DailyIngestService:
             return e.CrawlItemStatus.FAILED, detail
         if isinstance(exc, ParseError | ListingParseError | CaptureError | ValueError):
             return e.CrawlItemStatus.FAILED, detail
-        # Excepción no catalogada: puede ser un bug. Se deja la traza completa
-        # para que no se confunda con un fallo transitorio de la fuente.
-        logger.error("excepción no clasificada", exc_info=exc)
-        return e.CrawlItemStatus.RETRY_PENDING, detail
+        # E/S local o del almacén (disco, MinIO, socket): infraestructura, no el
+        # dispositivo. Reintentar más tarde tiene sentido.
+        if isinstance(exc, OSError):
+            return e.CrawlItemStatus.RETRY_PENDING, detail
+        # Lo no catalogado es, casi siempre, un bug nuestro. Tratarlo como
+        # transitorio lo escondía para siempre en RETRY_PENDING; FAILED lo pone a
+        # la vista (y `retry-pending --include-failed` lo recupera tras el
+        # arreglo). La traza completa va al log.
+        logger.error("excepción no clasificada en un dispositivo", exc_info=exc)
+        return e.CrawlItemStatus.FAILED, detail
 
     def _settle(
         self,
@@ -609,6 +616,8 @@ class DailyIngestService:
         relevance: e.Relevance,
         detail: str,
         events: int | None = None,
+        *,
+        pdf_backup_failed: bool = False,
     ) -> ItemResult:
         """Cierra el estado de un dispositivo y devuelve lo que se dirá de él.
 
@@ -619,7 +628,7 @@ class DailyIngestService:
             row.status = status
             row.updated_at = datetime.now(UTC)
             failed = status in (e.CrawlItemStatus.FAILED, e.CrawlItemStatus.RETRY_PENDING)
-            row.last_error = detail if failed or "no respaldado" in detail else None
+            row.last_error = detail if failed or pdf_backup_failed else None
             row.outcome_detail = detail
             row.events_extracted = events
             self._session.flush()

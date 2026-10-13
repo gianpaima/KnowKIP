@@ -24,6 +24,7 @@ muestra es todo lo que hay. Por eso aquí:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -160,6 +161,13 @@ def build_dossier(session: Session, person_id: str, on: date | None = None) -> P
         return None
     resolver = SimpleEntityResolver(session)
     mentions = _mentions_of(session, person_id)
+    # Lo que casi todas las secciones leen —los documentos donde aparece y las
+    # citas de sus menciones— se carga una vez; `preloaded` lo mantiene vivo en
+    # el identity map durante toda la construcción (ver _preload).
+    preloaded = _preload_documents(session, (mention.legal_document_id for mention in mentions))
+    preloaded += _preload(
+        session, m.EvidenceSpan, (mention.evidence_span_id for mention in mentions)
+    )
     aliases = _aliases(session, person, mentions)
 
     ambiguous = [
@@ -193,6 +201,7 @@ def build_dossier(session: Session, person_id: str, on: date | None = None) -> P
     dossier.possible_duplicates = _possible_duplicates(resolver, person_id, aliases)
     dossier.coverage = _coverage(session, mentions)
     dossier.web_context = _web_context(session, person_id, [a["spelling"] for a in aliases])
+    del preloaded
     return dossier
 
 
@@ -287,6 +296,37 @@ def _live_assignments(session: Session, person_id: str) -> list[m.RoleAssignment
         .scalars()
         .all()
     )
+
+
+_PRELOAD_CHUNK = 500
+
+
+def _preload(session: Session, model: type[Any], ids: Iterable[str | None]) -> list[Any]:
+    """Carga en una consulta (por tramos) las filas que luego pedirá `session.get`.
+
+    `session.get` resuelve desde el identity map sin ir a la base si la fila ya
+    está cargada; precargar por lotes convierte los N `get` de un bucle en una
+    sola consulta `IN (...)` sin tocar el código que da forma a cada fila.
+
+    El identity map guarda referencias débiles: quien llama debe conservar la
+    lista devuelta mientras dure el bucle, o las filas se recolectan y cada
+    `get` vuelve a consultar.
+    """
+    wanted = sorted({i for i in ids if i})
+    rows: list[Any] = []
+    for start in range(0, len(wanted), _PRELOAD_CHUNK):
+        chunk = wanted[start : start + _PRELOAD_CHUNK]
+        rows.extend(session.execute(select(model).where(model.id.in_(chunk))).scalars().all())
+    return rows
+
+
+def _preload_documents(session: Session, document_ids: Iterable[str | None]) -> list[Any]:
+    """Todo lo que `_document_of` va a leer de esos documentos, en 4 consultas."""
+    docs = _preload(session, m.LegalDocument, document_ids)
+    items = _preload(session, m.PublicationItem, (d.publication_item_id for d in docs))
+    issuers = _preload(session, m.OrganizationMention, (d.issuer_mention_id for d in docs))
+    orgs = _preload(session, m.Organization, (i.canonical_organization_id for i in issuers))
+    return [*docs, *items, *issuers, *orgs]
 
 
 def _document_of(session: Session, document_id: str | None) -> dict[str, Any] | None:
@@ -561,17 +601,24 @@ def _signing_capacities(
     # segundo nombre es un solo hecho escrito de dos maneras, y partirlo en dos
     # filas sugeriría dos capacidades donde hay una.
     rows: dict[str, dict[str, Any]] = {}
-    for mention in mentions:
-        if mention.id in assigned or not mention.role_context_raw:
-            continue
-        signatory = (
-            session.execute(select(m.Signatory).where(m.Signatory.person_mention_id == mention.id))
-            .scalars()
-            .first()
+    candidates = [
+        mention for mention in mentions if mention.id not in assigned and mention.role_context_raw
+    ]
+    signed = (
+        set(
+            session.execute(
+                select(m.Signatory.person_mention_id).where(
+                    m.Signatory.person_mention_id.in_([mention.id for mention in candidates])
+                )
+            ).scalars()
         )
-        if signatory is None:
+        if candidates
+        else set()
+    )
+    for mention in candidates:
+        if mention.id not in signed:
             continue
-        key = mention.role_context_normalized or mention.role_context_raw
+        key = mention.role_context_normalized or mention.role_context_raw or ""
         row = rows.setdefault(
             key,
             {
@@ -613,33 +660,65 @@ def _signed_acts(session: Session, mentions: list[m.PersonMention]) -> list[dict
     by_id = {mention.id: mention for mention in mentions}
     if not by_id:
         return []
-    rows: list[dict[str, Any]] = []
-    for signatory in (
+    signatories = (
         session.execute(select(m.Signatory).where(m.Signatory.person_mention_id.in_(list(by_id))))
         .scalars()
         .all()
-    ):
-        events = (
-            session.execute(
-                select(m.PersonnelEvent)
-                .where(m.PersonnelEvent.legal_document_id == signatory.legal_document_id)
-                .order_by(m.PersonnelEvent.id)
-            )
-            .scalars()
-            .all()
+    )
+    if not signatories:
+        return []
+
+    # Un firmante frecuente (una presidenta) firma cientos de actos: todo lo que
+    # el bucle de abajo lee se carga por lotes, no una consulta por evento.
+    document_ids = {signatory.legal_document_id for signatory in signatories}
+    events_by_document: dict[str, list[m.PersonnelEvent]] = {}
+    for event in session.execute(
+        select(m.PersonnelEvent)
+        .where(m.PersonnelEvent.legal_document_id.in_(document_ids))
+        .order_by(m.PersonnelEvent.id)
+    ).scalars():
+        events_by_document.setdefault(event.legal_document_id, []).append(event)
+    event_ids = [event.id for events in events_by_document.values() for event in events]
+    event_id_set = set(event_ids)
+    # `loaded` sostiene las filas precargadas mientras dura el bucle (ver _preload).
+    loaded = _preload(
+        session, m.EvidenceSpan, (event.evidence_span_id for event in _flatten(events_by_document))
+    )
+    participants_by_event: dict[str, list[m.EventParticipant]] = {}
+    for participant in session.execute(
+        select(m.EventParticipant).where(
+            m.EventParticipant.event_id.in_(event_ids),
+            m.EventParticipant.person_mention_id.is_not(None),
         )
+    ).scalars():
+        participants_by_event.setdefault(participant.event_id, []).append(participant)
+    loaded += _preload(
+        session,
+        m.PersonMention,
+        (p.person_mention_id for ps in participants_by_event.values() for p in ps),
+    )
+    assignments_by_event: dict[str, list[m.RoleAssignment]] = {}
+    for ra in session.execute(
+        select(m.RoleAssignment).where(
+            m.RoleAssignment.start_event_id.in_(event_ids)
+            | m.RoleAssignment.end_event_id.in_(event_ids),
+            m.RoleAssignment.superseded_at.is_(None),
+        )
+    ).scalars():
+        for event_id in {ra.start_event_id, ra.end_event_id} & event_id_set:
+            assignments_by_event.setdefault(str(event_id), []).append(ra)
+    loaded += _preload_documents(session, document_ids)
+
+    rows: list[dict[str, Any]] = []
+    for signatory in signatories:
+        events = events_by_document.get(signatory.legal_document_id, [])
         if not events:
             continue
         acts: list[dict[str, Any]] = []
         for event in events:
             event_span = _evidence_of(session, event.evidence_span_id)
             subjects: list[dict[str, Any]] = []
-            for participant in session.execute(
-                select(m.EventParticipant).where(
-                    m.EventParticipant.event_id == event.id,
-                    m.EventParticipant.person_mention_id.is_not(None),
-                )
-            ).scalars():
+            for participant in participants_by_event.get(event.id, []):
                 subject = session.get(m.PersonMention, participant.person_mention_id)
                 if subject is None:
                     continue
@@ -651,13 +730,7 @@ def _signed_acts(session: Session, mentions: list[m.PersonMention]) -> list[dict
                     }
                 )
             assignments: list[dict[str, Any]] = []
-            for ra in session.execute(
-                select(m.RoleAssignment).where(
-                    (m.RoleAssignment.start_event_id == event.id)
-                    | (m.RoleAssignment.end_event_id == event.id),
-                    m.RoleAssignment.superseded_at.is_(None),
-                )
-            ).scalars():
+            for ra in assignments_by_event.get(event.id, []):
                 start, start_basis = effective_start(ra)
                 end, end_basis = effective_end(ra)
                 assignments.append(
@@ -691,6 +764,10 @@ def _signed_acts(session: Session, mentions: list[m.PersonMention]) -> list[dict
         )
     rows.sort(key=lambda row: (row["document"] or {}).get("published_on") or date.min, reverse=True)
     return rows
+
+
+def _flatten(groups: dict[str, list[m.PersonnelEvent]]) -> list[m.PersonnelEvent]:
+    return [item for items in groups.values() for item in items]
 
 
 def _participations_without_assignment(
@@ -831,17 +908,22 @@ def _coverage(session: Session, mentions: list[m.PersonMention]) -> dict[str, An
     la va a leer.
     """
     document_ids = {mention.legal_document_id for mention in mentions}
+    with_events = (
+        set(
+            session.execute(
+                select(m.PersonnelEvent.legal_document_id)
+                .where(m.PersonnelEvent.legal_document_id.in_(document_ids))
+                .distinct()
+            ).scalars()
+        )
+        if document_ids
+        else set()
+    )
     silent: list[dict[str, Any]] = []
-    for document_id in document_ids:
-        has_event = session.execute(
-            select(m.PersonnelEvent.id)
-            .where(m.PersonnelEvent.legal_document_id == document_id)
-            .limit(1)
-        ).first()
-        if has_event is None:
-            document = _document_of(session, document_id)
-            if document is not None:
-                silent.append(document)
+    for document_id in document_ids - with_events:
+        document = _document_of(session, document_id)
+        if document is not None:
+            silent.append(document)
     return {
         "documents": len(document_ids),
         "documents_without_any_event": silent,

@@ -550,3 +550,31 @@ def test_derived_issuer_labels_the_signing_capacity(session: Session, ingest_ser
     assert dossier.signing_capacities, "quien firma tiene capacidad declarada"
     capacity = dossier.signing_capacities[0]
     assert capacity["issuers"] == ["DESARROLLO AGRARIO Y RIEGO"]
+
+
+def test_dossier_query_count_does_not_grow_per_signed_act(ingested_session: Session):
+    """El expediente se arma por lotes, no con una consulta por hecho.
+
+    Un firmante frecuente (una presidenta, un ministro) firma cientos de actos;
+    con una consulta por evento, participante y documento, su ficha tardaba en
+    proporción. El tope no depende de cuántos actos firmó cada persona.
+    """
+    from sqlalchemy import event
+
+    bind = ingested_session.get_bind()
+    executed: list[str] = []
+
+    def count(_conn, _cursor, statement, *_args):
+        executed.append(statement)
+
+    event.listen(bind, "before_cursor_execute", count)
+    try:
+        persons = ingested_session.execute(select(m.Person)).scalars().all()
+        worst = 0
+        for person in persons:
+            executed.clear()
+            build_dossier(ingested_session, person.id)
+            worst = max(worst, len(executed))
+    finally:
+        event.remove(bind, "before_cursor_execute", count)
+    assert worst <= 30, f"el expediente más caro hizo {worst} consultas"

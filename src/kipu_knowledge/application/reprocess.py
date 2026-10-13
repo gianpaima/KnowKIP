@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from kipu_knowledge import PARSER_VERSION
@@ -56,28 +56,25 @@ class Supersession:
         ).scalar_one_or_none()
         if doc is None:
             return
-        runs = (
-            session.execute(
-                select(m.ExtractionRun)
-                .join(
-                    m.ArtifactVersion, m.ArtifactVersion.id == m.ExtractionRun.artifact_version_id
-                )
-                .join(m.Artifact, m.Artifact.id == m.ArtifactVersion.artifact_id)
-                .where(m.Artifact.publication_item_id == item.id)
-            )
-            .scalars()
-            .all()
+        runs_of_item = (
+            select(m.ExtractionRun.id)
+            .join(m.ArtifactVersion, m.ArtifactVersion.id == m.ExtractionRun.artifact_version_id)
+            .join(m.Artifact, m.Artifact.id == m.ArtifactVersion.artifact_id)
+            .where(m.Artifact.publication_item_id == item.id)
         )
-        for run in runs:
-            for assertion in session.execute(
-                select(m.Assertion).where(m.Assertion.extraction_run_id == run.id)
-            ).scalars():
-                if assertion.review_status not in (
-                    e.ReviewStatus.SUPERSEDED,
-                    e.ReviewStatus.HUMAN_REJECTED,
-                ):
-                    assertion.review_status = e.ReviewStatus.SUPERSEDED
-                    assertion.superseded_at = now
+        # Un solo UPDATE en vez de cargar cada afirmación: se marcan, no se borran
+        # (regla 3), y lo que un humano rechazó conserva su estado.
+        session.execute(
+            update(m.Assertion)
+            .where(
+                m.Assertion.extraction_run_id.in_(runs_of_item),
+                m.Assertion.review_status.not_in(
+                    [e.ReviewStatus.SUPERSEDED, e.ReviewStatus.HUMAN_REJECTED]
+                ),
+            )
+            .values(review_status=e.ReviewStatus.SUPERSEDED, superseded_at=now)
+            .execution_options(synchronize_session="fetch")
+        )
 
         # Filas derivadas (proyección determinista del documento): se reconstruyen.
         # El borrado va por fases con flush entre ellas. Los modelos no declaran

@@ -127,6 +127,4 @@ def test_review_tasks_are_opened_in_one_place():
         if path not in allowed
         for hit in _constructs(path, {"ReviewTask"})
     ]
-    assert not offenders, "ReviewTask fuera de application/review_tasks.py: " + ", ".join(
-        offenders
-    )
+    assert not offenders, "ReviewTask fuera de application/review_tasks.py: " + ", ".join(offenders)

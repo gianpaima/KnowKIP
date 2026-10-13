@@ -194,7 +194,7 @@ def enrich_person(
         report.results.append(result)
 
     run.completed_at = m.utcnow()
-    run.status = "COMPLETED"
+    run.status = e.CrawlRunStatus.COMPLETED
     session.flush()
     return report
 
@@ -293,7 +293,8 @@ def _process_url(
         item.canonical_url = wc.canonicalize_url(page.canonical_url_declared)
 
     version = session.get(m.ArtifactVersion, outcome.version_id)
-    assert version is not None
+    if version is None:  # store_capture acaba de crearla o encontrarla
+        raise RuntimeError(f"Versión capturada inexistente: {outcome.version_id}")
     doc = m.WebDocument(
         publication_item_id=item.id,
         kind=page.kind,
@@ -471,7 +472,7 @@ def _extract_mentions(
                 open_review_task(
                     session,
                     task_type=e.ReviewTaskType.WEB_MENTION_RESOLUTION,
-                    target_type="web_person_mention",
+                    target_type=e.EntityKind.WEB_PERSON_MENTION,
                     target_id=mention.id,
                     reason=(
                         f"«{match}» coincide con una grafía de {person.preferred_name} "
@@ -656,10 +657,10 @@ def _assert_cited_acts(
             session,
             extraction_run_id=run.id,
             evidence_span_id=reference.evidence_span_id,
-            subject_type="person",
+            subject_type=e.EntityKind.PERSON,
             subject_id=person.id,
             predicate=wc.CITES_OFFICIAL_ACT,
-            object_type="legal_document",
+            object_type=e.EntityKind.LEGAL_DOCUMENT,
             object_id=reference.target_document_id,
             object_value={"target_number_raw": reference.target_number_raw},
             confidence=0.9,

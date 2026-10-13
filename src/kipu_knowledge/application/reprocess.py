@@ -118,7 +118,7 @@ class Supersession:
                 # PENDING sobre el evento retirado (LINK_AFFECTED_ASSIGNMENT,
                 # EFFECTIVE_DATE_UNSTATED) son residuo de la extracción
                 # reemplazada; la re-extracción abre las suyas.
-                self._drop_pending_tasks_for("personnel_event", event.id)
+                self._drop_pending_tasks_for(e.EntityKind.PERSONNEL_EVENT, event.id)
                 session.delete(event)
             session.flush()
         self._detach_evidence_from_superseded_sections(doc)
@@ -146,7 +146,7 @@ class Supersession:
                 # sobre las menciones nuevas. Sin esto quedaban tareas PENDING
                 # apuntando a filas inexistentes (igual que puestos y orgs).
                 if isinstance(derived, m.PersonMention):
-                    self._drop_pending_tasks_for("person_mention", derived.id)
+                    self._drop_pending_tasks_for(e.EntityKind.PERSON_MENTION, derived.id)
                 session.delete(derived)
         # Las menciones de organización se rehacen como las de persona. El emisor
         # apunta a una de ellas desde el propio documento, así que ese puntero se
@@ -280,7 +280,7 @@ class Supersession:
         self._persons_touched.clear()
         session.flush()
 
-    def _drop_pending_tasks_for(self, target_type: str, target_id: str) -> None:
+    def _drop_pending_tasks_for(self, target_type: e.EntityKind, target_id: str) -> None:
         """Retira las tareas abiertas sobre una fila que va a borrarse.
 
         Solo las PENDING sin decisión: son residuo mecánico de la extracción
@@ -325,7 +325,7 @@ class Supersession:
             )
             if any(session.execute(stmt.limit(1)).first() for stmt in holds):
                 continue
-            self._drop_pending_tasks_for("position", position_id)
+            self._drop_pending_tasks_for(e.EntityKind.POSITION, position_id)
             session.delete(position)
         self._positions_touched.clear()
         session.flush()
@@ -391,7 +391,7 @@ class Supersession:
                 for unit in leaves:
                     session.delete(remaining.pop(unit.id))
                 session.flush()
-            self._drop_pending_tasks_for("organization", org_id)
+            self._drop_pending_tasks_for(e.EntityKind.ORGANIZATION, org_id)
             session.delete(org)
         self._organizations_touched.clear()
         session.flush()
@@ -410,7 +410,7 @@ class Supersession:
         for task in session.execute(
             select(m.ReviewTask).where(
                 m.ReviewTask.task_type == e.ReviewTaskType.ORG_VARIANT_CHECK,
-                m.ReviewTask.target_type == "organization",
+                m.ReviewTask.target_type == e.EntityKind.ORGANIZATION,
                 m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
             )
         ).scalars():
@@ -465,7 +465,7 @@ class Supersession:
             task = open_review_task(
                 session,
                 task_type=e.ReviewTaskType.ENTITY_RESOLUTION,
-                target_type="identity_precedent",
+                target_type=e.EntityKind.IDENTITY_PRECEDENT,
                 target_id=precedent.id,
                 reason=(
                     f"El precedente sobre '{name_normalized}' quedó sin la mención que lo "

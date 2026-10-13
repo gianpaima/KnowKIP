@@ -200,7 +200,7 @@ def resolve_pending_affected(session: Session, *, dry_run: bool = False) -> list
             select(m.ReviewTask).where(
                 m.ReviewTask.task_type == e.ReviewTaskType.LINK_AFFECTED_ASSIGNMENT,
                 m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
-                m.ReviewTask.target_type == "personnel_event",
+                m.ReviewTask.target_type == e.EntityKind.PERSONNEL_EVENT,
             )
         )
         .scalars()
@@ -292,7 +292,7 @@ def resolve_pending_affected(session: Session, *, dry_run: bool = False) -> list
         old_assertion = (
             session.execute(
                 select(m.Assertion).where(
-                    m.Assertion.subject_type == "personnel_event",
+                    m.Assertion.subject_type == e.EntityKind.PERSONNEL_EVENT,
                     m.Assertion.subject_id == event.id,
                     m.Assertion.predicate == "event_affects_person",
                     m.Assertion.object_id == mention.id,
@@ -313,10 +313,10 @@ def resolve_pending_affected(session: Session, *, dry_run: bool = False) -> list
                 session,
                 extraction_run_id=old_assertion.extraction_run_id,
                 evidence_span_id=mention.evidence_span_id,
-                subject_type="personnel_event",
+                subject_type=e.EntityKind.PERSONNEL_EVENT,
                 subject_id=event.id,
                 predicate="event_affects_person",
-                object_type="person_mention",
+                object_type=e.EntityKind.PERSON_MENTION,
                 object_id=mention.id,
                 object_value=rationale,
                 confidence=0.9,

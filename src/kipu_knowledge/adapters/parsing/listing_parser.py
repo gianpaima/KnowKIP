@@ -27,13 +27,14 @@ Tres guardas, porque un descubrimiento equivocado no falla de forma ruidosa
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 from lxml import html as lxml_html
 
-from kipu_knowledge.domain.contracts import ListingEntry, SourceReference
+from kipu_knowledge.domain.contracts import ListingEntry, ListingPage, SourceReference
+
+__all__ = ["ListingPage", "ListingParseError", "parse_listing"]
 from kipu_knowledge.domain.normalization import collapse_whitespace
 
 _HREF_RE = re.compile(r"^/dispositivo/(?P<series>[A-Z]{1,5})/(?P<code>\d{5,9}-\d+)/?$")
@@ -58,20 +59,6 @@ def _smallest_containing(tree: lxml_html.HtmlElement, needle: str) -> lxml_html.
 
 class ListingParseError(ValueError):
     pass
-
-
-@dataclass(frozen=True)
-class ListingPage:
-    """Una página del índice, tal como la declara la fuente."""
-
-    entries: tuple[ListingEntry, ...]
-    total_declared: int
-    range_from: date
-    range_to: date
-    # Valores de `start` enlazados por la paginación de esta página. El
-    # recolector los usa para saber qué queda por visitar sin suponer un tamaño
-    # de página fijo.
-    pagination_starts: tuple[int, ...]
 
 
 def _text(element: lxml_html.HtmlElement) -> str:

@@ -281,10 +281,10 @@ def record_legal_effect_assertion(
         session,
         extraction_run_id=extraction_run_id,
         evidence_span_id=evidence.id,
-        subject_type="personnel_event",
+        subject_type=e.EntityKind.PERSONNEL_EVENT,
         subject_id=event.id,
         predicate=PREDICATE,
-        object_type="date",
+        object_type=e.EntityKind.DATE,
         object_value=verdict.as_dict(),
         confidence=1.0,
         review_status=e.ReviewStatus.AUTO_ACCEPTED,
@@ -391,7 +391,7 @@ def backfill_legal_effect_dates(
         for task in session.execute(
             select(m.ReviewTask).where(
                 m.ReviewTask.task_type == e.ReviewTaskType.EFFECTIVE_DATE_UNSTATED,
-                m.ReviewTask.target_type == "personnel_event",
+                m.ReviewTask.target_type == e.EntityKind.PERSONNEL_EVENT,
                 m.ReviewTask.target_id == event.id,
                 m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
             )

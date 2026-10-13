@@ -118,15 +118,15 @@ class ReviewService:
     def _handle_accept(
         self, task: m.ReviewTask, payload: dict[str, Any], decision: m.ReviewDecision
     ) -> None:
-        if task.target_type == "assertion":
+        if task.target_type == e.EntityKind.ASSERTION:
             self.accept(task.target_id)
 
     def _handle_reject(
         self, task: m.ReviewTask, payload: dict[str, Any], decision: m.ReviewDecision
     ) -> None:
-        if task.target_type == "assertion":
+        if task.target_type == e.EntityKind.ASSERTION:
             self.reject(task.target_id)
-        elif task.target_type == "person_mention":
+        elif task.target_type == e.EntityKind.PERSON_MENTION:
             mention = self._s.get(m.PersonMention, task.target_id)
             if mention is not None:
                 mention.resolution_status = e.ResolutionStatus.HUMAN_REJECTED
@@ -137,7 +137,7 @@ class ReviewService:
         entity_id = payload.get("entity_id")
         if not entity_id:
             raise ReviewError("LINK_ENTITY requiere payload.entity_id")
-        if task.target_type == "person_mention":
+        if task.target_type == e.EntityKind.PERSON_MENTION:
             mention = self._s.get(m.PersonMention, task.target_id)
             person = self._s.get(m.Person, entity_id)
             if mention is None or person is None:
@@ -154,14 +154,14 @@ class ReviewService:
             precedent = self._record_precedent(mention, person.id, decision, payload)
             if precedent is not None:
                 self._apply_precedent_to_pending(precedent, decision, exclude_mention_id=mention.id)
-        elif task.target_type == "organization_mention":
+        elif task.target_type == e.EntityKind.ORGANIZATION_MENTION:
             mention_org = self._s.get(m.OrganizationMention, task.target_id)
             org = self._s.get(m.Organization, entity_id)
             if mention_org is None or org is None:
                 raise ReviewError("Mención u organización inexistente")
             mention_org.canonical_organization_id = org.id
             mention_org.resolution_status = e.ResolutionStatus.HUMAN_CONFIRMED
-        elif task.target_type == "organization":
+        elif task.target_type == e.EntityKind.ORGANIZATION:
             # ORG_VARIANT_CHECK: el revisor afirma que la organización de la
             # tarea (la variante) ES la elegida. La variante se absorbe.
             self._merge_organization(duplicate_id=task.target_id, survivor_id=entity_id)
@@ -171,7 +171,7 @@ class ReviewService:
     def _handle_create_entity(
         self, task: m.ReviewTask, payload: dict[str, Any], decision: m.ReviewDecision
     ) -> None:
-        if task.target_type != "person_mention":
+        if task.target_type != e.EntityKind.PERSON_MENTION:
             raise ReviewError("CREATE_ENTITY solo soporta person_mention en el MVP")
         mention = self._s.get(m.PersonMention, task.target_id)
         if mention is None:
@@ -194,7 +194,7 @@ class ReviewService:
     ) -> None:
         """Deshace una vinculación incorrecta: la mención vuelve a UNRESOLVED con
         una persona nueva propia; la persona original conserva sus otras menciones."""
-        if task.target_type != "person_mention":
+        if task.target_type != e.EntityKind.PERSON_MENTION:
             raise ReviewError("SPLIT_ENTITY solo soporta person_mention en el MVP")
         mention = self._s.get(m.PersonMention, task.target_id)
         if mention is None:
@@ -216,7 +216,7 @@ class ReviewService:
     def _handle_mark_not_stated(
         self, task: m.ReviewTask, payload: dict[str, Any], decision: m.ReviewDecision
     ) -> None:
-        if task.target_type != "personnel_event":
+        if task.target_type != e.EntityKind.PERSONNEL_EVENT:
             raise ReviewError("MARK_DATE_NOT_STATED aplica a personnel_event")
         event = self._s.get(m.PersonnelEvent, task.target_id)
         if event is None:
@@ -237,7 +237,7 @@ class ReviewService:
         """
         from kipu_knowledge.application import legal_effect as le
 
-        if task.target_type != "personnel_event":
+        if task.target_type != e.EntityKind.PERSONNEL_EVENT:
             raise ReviewError("APPLY_LEGAL_EFFECT_DATE aplica a personnel_event")
         event = self._s.get(m.PersonnelEvent, task.target_id)
         if event is None:
@@ -250,7 +250,7 @@ class ReviewService:
         already = (
             self._s.execute(
                 select(m.Assertion).where(
-                    m.Assertion.subject_type == "personnel_event",
+                    m.Assertion.subject_type == e.EntityKind.PERSONNEL_EVENT,
                     m.Assertion.subject_id == event.id,
                     m.Assertion.predicate == le.PREDICATE,
                     m.Assertion.review_status != e.ReviewStatus.SUPERSEDED,
@@ -290,7 +290,7 @@ class ReviewService:
         """
         from kipu_knowledge.application import legal_effect as le
 
-        if task.target_type != "personnel_event":
+        if task.target_type != e.EntityKind.PERSONNEL_EVENT:
             raise ReviewError("SET_LEGAL_EFFECT_DATE aplica a personnel_event")
         event = self._s.get(m.PersonnelEvent, task.target_id)
         if event is None:
@@ -405,7 +405,7 @@ class ReviewService:
 
         existing = self._s.execute(
             select(m.IdentityPrecedent).where(
-                m.IdentityPrecedent.subject_type == "person",
+                m.IdentityPrecedent.subject_type == e.EntityKind.PERSON,
                 m.IdentityPrecedent.name_normalized == mention.text_normalized,
                 m.IdentityPrecedent.role_context.is_(None)
                 if role_context is None
@@ -470,7 +470,7 @@ class ReviewService:
             tasks = (
                 self._s.execute(
                     select(m.ReviewTask).where(
-                        m.ReviewTask.target_type == "person_mention",
+                        m.ReviewTask.target_type == e.EntityKind.PERSON_MENTION,
                         m.ReviewTask.target_id == sibling.id,
                         m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
                     )
@@ -530,7 +530,7 @@ class ReviewService:
         now = datetime.now(UTC)
         for precedent in self._s.execute(
             select(m.IdentityPrecedent).where(
-                m.IdentityPrecedent.subject_type == "person",
+                m.IdentityPrecedent.subject_type == e.EntityKind.PERSON,
                 m.IdentityPrecedent.name_normalized == mention.text_normalized,
                 or_(*scopes),
                 m.IdentityPrecedent.revoked_at.is_(None),

@@ -52,8 +52,8 @@ from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.contracts import (
     ArtifactStore,
     CaptureRecord,
+    DeviceFetcher,
     DocumentParser,
-    SourceAdapter,
     SourceReference,
     StructuredExtractor,
 )
@@ -106,7 +106,7 @@ class IngestService:
         store: ArtifactStore,
         parser: DocumentParser | None = None,
         extractor: StructuredExtractor | None = None,
-        adapter: SourceAdapter | None = None,
+        adapter: DeviceFetcher | None = None,
     ) -> None:
         self._session = session
         self._store = store
@@ -479,12 +479,12 @@ class _ResultPersister:
 
     def _assert_(
         self,
-        subject_type: str,
+        subject_type: e.EntityKind,
         subject_id: str | None,
         predicate: str,
         evidence: m.EvidenceSpan,
         *,
-        object_type: str | None = None,
+        object_type: e.EntityKind | None = None,
         object_id: str | None = None,
         object_value: dict | None = None,
         confidence: float = 0.95,
@@ -507,7 +507,7 @@ class _ResultPersister:
     def _task(
         self,
         task_type: e.ReviewTaskType,
-        target_type: str,
+        target_type: e.EntityKind,
         target_id: str,
         reason: str,
         priority: int = 3,
@@ -567,7 +567,7 @@ class _ResultPersister:
             if variants:
                 self._task(
                     e.ReviewTaskType.PERSON_VARIANT_CHECK,
-                    "person_mention",
+                    e.EntityKind.PERSON_MENTION,
                     mention.id,
                     f"Mención '{text_raw}' no coincide de forma exacta con ninguna persona, "
                     f"pero es grafía compatible de {len(variants)} existente(s): "
@@ -576,11 +576,11 @@ class _ResultPersister:
                     priority=2,
                 )
                 self._assert_(
-                    "person_mention",
+                    e.EntityKind.PERSON_MENTION,
                     mention.id,
                     "mention_possibly_duplicates",
                     evidence,
-                    object_type="person",
+                    object_type=e.EntityKind.PERSON,
                     object_id=variants[0].entity_id,
                     object_value={
                         "candidates": [
@@ -594,18 +594,18 @@ class _ResultPersister:
             mention.resolution_status = e.ResolutionStatus.CANDIDATE_MATCH
             self._task(
                 e.ReviewTaskType.ENTITY_RESOLUTION,
-                "person_mention",
+                e.EntityKind.PERSON_MENTION,
                 mention.id,
                 f"Mención '{text_raw}' coincide por nombre con {len(proposals)} persona(s) "
                 f"existentes; vincular o crear nueva requiere revisión humana (regla 13)",
                 priority=2,
             )
             self._assert_(
-                "person_mention",
+                e.EntityKind.PERSON_MENTION,
                 mention.id,
                 "mention_resolves_to",
                 self._s.get(m.EvidenceSpan, mention.evidence_span_id),  # type: ignore[arg-type]
-                object_type="person",
+                object_type=e.EntityKind.PERSON,
                 object_id=proposals[0].entity_id,
                 object_value={
                     "candidates": [
@@ -714,7 +714,7 @@ class _ResultPersister:
             mention.resolution_status = e.ResolutionStatus.CANDIDATE_MATCH
             self._task(
                 e.ReviewTaskType.EXTRACTION_CONFLICT,
-                "person_mention",
+                e.EntityKind.PERSON_MENTION,
                 mention.id,
                 f"Mención '{mention.text_raw}': " + "; ".join(conflicts) + ". "
                 "No se vincula automáticamente ante señales contradictorias (regla 13)",
@@ -734,11 +734,11 @@ class _ResultPersister:
         mention.canonical_person_id = person_id
         mention.resolution_status = status
         self._assert_(
-            "person_mention",
+            e.EntityKind.PERSON_MENTION,
             mention.id,
             "mention_resolves_to",
             evidence,
-            object_type="person",
+            object_type=e.EntityKind.PERSON,
             object_id=person_id,
             object_value={
                 "resolution": str(status),
@@ -762,11 +762,11 @@ class _ResultPersister:
         mention.resolution_status = e.ResolutionStatus.PRECEDENT_LINKED
         mention.identity_precedent_id = precedent.id
         self._assert_(
-            "person_mention",
+            e.EntityKind.PERSON_MENTION,
             mention.id,
             "mention_resolves_to",
             self._s.get(m.EvidenceSpan, mention.evidence_span_id),  # type: ignore[arg-type]
-            object_type="person",
+            object_type=e.EntityKind.PERSON,
             object_id=precedent.person_id,
             object_value={
                 "identity_precedent_id": precedent.id,
@@ -829,7 +829,10 @@ class _ResultPersister:
         proposals = self._resolver.propose_matches(normalized, {"kind": "organization"})
         if proposals:
             proposed = self._s.get(m.Organization, proposals[0].entity_id)
-            assert proposed is not None
+            if proposed is None:
+                raise RuntimeError(
+                    f"El resolver propuso una organización inexistente: {proposals[0]}"
+                )
             return proposed
         org = m.Organization(preferred_name=name, name_normalized=normalized)
         if entry is not None:
@@ -875,7 +878,7 @@ class _ResultPersister:
         if contaminant is not None:
             self._task(
                 e.ReviewTaskType.EXTRACTION_CONFLICT,
-                "organization",
+                e.EntityKind.ORGANIZATION,
                 org.id,
                 f"'{name}' contiene la coletilla administrativa «{contaminant}»: la "
                 f"extracción arrastró la cláusula de contratación dentro del nombre del "
@@ -886,7 +889,7 @@ class _ResultPersister:
         elif similar is not None:
             self._task(
                 e.ReviewTaskType.ORG_VARIANT_CHECK,
-                "organization",
+                e.EntityKind.ORGANIZATION,
                 org.id,
                 f"'{name}' es similar a la organización existente '{similar.preferred_name}'; "
                 f"confirmar si es la misma entidad, una variante o una sucesión",
@@ -894,7 +897,7 @@ class _ResultPersister:
         elif looks_like_uncatalogued_ministry(normalized):
             self._task(
                 e.ReviewTaskType.ONTOLOGY_CANDIDATE,
-                "organization",
+                e.EntityKind.ORGANIZATION,
                 org.id,
                 f"'{name}' se llama ministerio pero no figura en el catálogo de carteras "
                 f"(domain/state_entities.py): puede ser una entidad nueva o renombrada "
@@ -954,7 +957,7 @@ class _ResultPersister:
             if org is None:
                 self._task(
                     e.ReviewTaskType.POSITION_ORG_UNRESOLVED,
-                    "position",
+                    e.EntityKind.POSITION,
                     row.id,
                     f"El puesto '{label_raw}' no tiene organización determinable desde el "
                     f"texto; resolver manualmente (no se infiere, regla 21)",
@@ -995,7 +998,7 @@ class _ResultPersister:
         for cls in result.article_classifications:
             evidence = self._evidence(cls.evidence)
             self._assert_(
-                "legal_document",
+                e.EntityKind.LEGAL_DOCUMENT,
                 self._doc.id,
                 "article_classification",
                 evidence,
@@ -1075,11 +1078,11 @@ class _ResultPersister:
         self._s.flush()
 
         self._assert_(
-            "legal_document",
+            e.EntityKind.LEGAL_DOCUMENT,
             self._doc.id,
             "declares_personnel_event",
             evidence,
-            object_type="personnel_event",
+            object_type=e.EntityKind.PERSONNEL_EVENT,
             object_id=event.id,
             object_value={"event_type": str(extracted.event_type)},
             confidence=extracted.confidence,
@@ -1136,7 +1139,7 @@ class _ResultPersister:
             )
         self._task(
             e.ReviewTaskType.EFFECTIVE_DATE_UNSTATED,
-            "personnel_event",
+            e.EntityKind.PERSONNEL_EVENT,
             event.id,
             reason,
             priority=4,
@@ -1270,11 +1273,11 @@ class _ResultPersister:
                 continue
             if corroborating_verdict is not None:
                 self._assert_(
-                    "personnel_event",
+                    e.EntityKind.PERSONNEL_EVENT,
                     event.id,
                     "event_affects_person",
                     p_evidence,
-                    object_type="person_mention",
+                    object_type=e.EntityKind.PERSON_MENTION,
                     object_id=mention.id,
                     object_value={
                         "basis": "recital_corroborated",
@@ -1287,11 +1290,11 @@ class _ResultPersister:
                 continue
             # Sin corroboración, la atribución es candidata y la decide un humano.
             self._assert_(
-                "personnel_event",
+                e.EntityKind.PERSONNEL_EVENT,
                 event.id,
                 "event_affects_person",
                 p_evidence,
-                object_type="person_mention",
+                object_type=e.EntityKind.PERSON_MENTION,
                 object_id=mention.id,
                 object_value={"basis": "recital"},
                 confidence=participant.confidence,
@@ -1302,7 +1305,7 @@ class _ResultPersister:
                     conflict_open = True
                     self._task(
                         e.ReviewTaskType.EXTRACTION_CONFLICT,
-                        "personnel_event",
+                        e.EntityKind.PERSONNEL_EVENT,
                         event.id,
                         recital_verdict.rationale,
                         priority=1,
@@ -1310,7 +1313,7 @@ class _ResultPersister:
             else:
                 self._task(
                     e.ReviewTaskType.LINK_AFFECTED_ASSIGNMENT,
-                    "personnel_event",
+                    e.EntityKind.PERSONNEL_EVENT,
                     event.id,
                     "El artículo resolutivo no nombra a la persona afectada; el candidato "
                     f"'{participant.person.text_raw}' proviene de los considerandos y "
@@ -1393,7 +1396,7 @@ class _ResultPersister:
                 if not conflict_open:
                     self._task(
                         e.ReviewTaskType.LINK_AFFECTED_ASSIGNMENT,
-                        "personnel_event",
+                        e.EntityKind.PERSONNEL_EVENT,
                         event.id,
                         "Evento sin persona identificable en artículo ni considerandos; "
                         "vincular la asignación afectada manualmente",
@@ -1428,11 +1431,11 @@ class _ResultPersister:
             assignments.append(ra)
 
             self._assert_(
-                "person_mention",
+                e.EntityKind.PERSON_MENTION,
                 ra_mention.id,
                 "role_assignment",
                 evidence,
-                object_type="role_assignment",
+                object_type=e.EntityKind.ROLE_ASSIGNMENT,
                 object_id=ra.id,
                 object_value={
                     "assignment_kind": str(extracted_assignment.assignment_kind),

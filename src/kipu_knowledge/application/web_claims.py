@@ -138,7 +138,7 @@ def classify_web_document(
                 session,
                 extraction_run_id=run.id,
                 evidence_span_id=span.id,
-                subject_type="person",
+                subject_type=e.EntityKind.PERSON,
                 subject_id=person.id,
                 predicate=claim.predicate,
                 object_value=claim.data or None,

@@ -77,7 +77,7 @@ class CrawlRun(PKMixin, Base):
 
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(30), default="RUNNING")
+    status: Mapped[str] = mapped_column(String(30), default=e.CrawlRunStatus.RUNNING)
     crawler_version: Mapped[str] = mapped_column(String(100))
     parameters: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error_summary: Mapped[str | None] = mapped_column(Text)

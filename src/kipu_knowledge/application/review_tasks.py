@@ -19,7 +19,7 @@ def open_review_task(
     session: Session,
     *,
     task_type: e.ReviewTaskType,
-    target_type: str,
+    target_type: e.EntityKind,
     target_id: str,
     reason: str,
     priority: int = DEFAULT_PRIORITY,

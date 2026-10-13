@@ -116,7 +116,7 @@ def _applicable_actions(
     ellas terminara en 422 con el formulario perdido (ADR-0009).
     """
     actions = list(_ACTIONS_BY_TARGET.get(target_type, [("DISMISS", "Descartar esta tarea")]))
-    if target_type != "personnel_event" or verdict is None:
+    if target_type != e.EntityKind.PERSONNEL_EVENT or verdict is None:
         return actions
     determined = verdict.determined
     excluded = "SET_LEGAL_EFFECT_DATE" if determined else "APPLY_LEGAL_EFFECT_DATE"
@@ -369,7 +369,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
     candidates: Sequence[m.Person] = []
     origins: list[dict[str, Any]] = []
 
-    if task.target_type == "person_mention":
+    if task.target_type == e.EntityKind.PERSON_MENTION:
         mention = db.get(m.PersonMention, task.target_id)
         if mention is not None:
             context["mention"] = mention
@@ -408,7 +408,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
             )
             context["entity_choices"] = _person_choices(db, context["variants"], candidates)
             context["default_preferred_name"] = mention.text_raw
-    elif task.target_type == "personnel_event":
+    elif task.target_type == e.EntityKind.PERSONNEL_EVENT:
         event = db.get(m.PersonnelEvent, task.target_id)
         if event is not None:
             context["event"] = event
@@ -437,7 +437,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
                 )
             else:
                 context["default_action"] = "APPLY_LEGAL_EFFECT_DATE"
-    elif task.target_type == "position":
+    elif task.target_type == e.EntityKind.POSITION:
         position = db.get(m.Position, task.target_id)
         context["position"] = position
         origins = _position_origins(db, task.target_id)
@@ -466,7 +466,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
             )
             context["position_units"] = _unit_chain_labels(db, position.organizational_unit_id)
             context["structural_cargo"] = structural_cargo(position.label_normalized)
-    elif task.target_type == "organization":
+    elif task.target_type == e.EntityKind.ORGANIZATION:
         organization = db.get(m.Organization, task.target_id)
         context["organization"] = organization
         origins = _organization_origins(db, task.target_id)
@@ -477,7 +477,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
             # del registro, porque LINK_ENTITY sin destino no lleva a nada.
             context["entity_kind"] = "organization"
             context["entity_choices"] = _organization_choices(db, organization)
-    elif task.target_type == "organization_mention":
+    elif task.target_type == e.EntityKind.ORGANIZATION_MENTION:
         org_mention = db.get(m.OrganizationMention, task.target_id)
         if org_mention is not None:
             context["org_mention"] = org_mention
@@ -485,7 +485,7 @@ def _task_context(task_id: str, db: Session, error: str | None = None) -> dict[s
                 evidence = db.get(m.EvidenceSpan, org_mention.evidence_span_id)
             if org_mention.legal_document_id:
                 document = db.get(m.LegalDocument, org_mention.legal_document_id)
-    elif task.target_type == "assertion":
+    elif task.target_type == e.EntityKind.ASSERTION:
         assertion = db.get(m.Assertion, task.target_id)
         if assertion is not None:
             context["assertion"] = assertion

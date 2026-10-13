@@ -313,3 +313,48 @@ class DocumentTypeCode(StrEnum):
     RESOLUCION_DE_INTENDENCIA = "RESOLUCION_DE_INTENDENCIA"
     RESOLUCION_DIRECTORAL = "RESOLUCION_DIRECTORAL"
     OTHER = "OTHER"
+
+
+class EntityKind(StrEnum):
+    """A qué tabla apunta un par (tipo, id) polimórfico.
+
+    `review_task.target_type` y `assertion.subject_type`/`object_type` guardan
+    el nombre de la tabla como texto. Los valores son esos nombres tal cual: el
+    enum no cambia lo que se persiste, solo impide escribir uno mal.
+    """
+
+    ASSERTION = "assertion"
+    DATE = "date"
+    IDENTITY_PRECEDENT = "identity_precedent"
+    LEGAL_DOCUMENT = "legal_document"
+    ORGANIZATION = "organization"
+    ORGANIZATION_MENTION = "organization_mention"
+    PERSON = "person"
+    PERSON_MENTION = "person_mention"
+    PERSONNEL_EVENT = "personnel_event"
+    POSITION = "position"
+    ROLE_ASSIGNMENT = "role_assignment"
+    WEB_PERSON_MENTION = "web_person_mention"
+
+
+class CrawlRunStatus(StrEnum):
+    """Estado de una corrida de recolección (`crawl_run.status`)."""
+
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    # Terminó, pero algún dispositivo quedó FAILED o RETRY_PENDING.
+    PARTIAL = "PARTIAL"
+    # La corrida entera no procede (p. ej. el índice no cuadra con la fecha).
+    FAILED = "FAILED"
+
+
+class HolderStatus(StrEnum):
+    """Respuesta a "¿quién ocupaba el puesto P en la fecha D?" (regla 1).
+
+    Valores en minúscula: son parte del contrato JSON de la API pública.
+    """
+
+    CONFIRMED = "confirmed"
+    VACANT = "vacant"
+    UNRESOLVED = "unresolved"
+    NO_DATA = "no_data"

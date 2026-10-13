@@ -29,7 +29,7 @@ class AssignmentView:
 class HolderAnswer:
     """Respuesta a "¿quién ocupaba el puesto P en la fecha D?"."""
 
-    status: str  # "confirmed" | "vacant" | "unresolved" | "no_data"
+    status: e.HolderStatus
     reason: str
     holder: dict[str, Any] | None = None
     supporting: list[dict[str, Any]] = field(default_factory=list)
@@ -124,7 +124,7 @@ def position_holder_at(session: Session, position_id: str, on: date) -> HolderAn
     views = position_assignments(session, position_id)
     if not views:
         return HolderAnswer(
-            status="no_data",
+            status=e.HolderStatus.NO_DATA,
             reason="No hay asignaciones registradas para este puesto",
         )
 
@@ -149,7 +149,7 @@ def position_holder_at(session: Session, position_id: str, on: date) -> HolderAn
         view = confirmed[-1]
         by_law = "legal_rule" in bases
         return HolderAnswer(
-            status="confirmed",
+            status=e.HolderStatus.CONFIRMED,
             reason=(
                 "Asignación vigente; alguna de sus fechas no está expresada en el "
                 "documento y la determina la norma citada en la afirmación"
@@ -170,7 +170,7 @@ def position_holder_at(session: Session, position_id: str, on: date) -> HolderAn
             for s in summaries
         )
         return HolderAnswer(
-            status="vacant",
+            status=e.HolderStatus.VACANT,
             reason=(
                 "Ninguna asignación cubre la fecha consultada y todas las fechas que lo "
                 "deciden están determinadas (expresadas en la fuente o fijadas por norma): "
@@ -182,7 +182,7 @@ def position_holder_at(session: Session, position_id: str, on: date) -> HolderAn
 
     # Sin titular confirmable: construir explicación con lo que sí se sabe.
     return HolderAnswer(
-        status="unresolved",
+        status=e.HolderStatus.UNRESOLVED,
         reason=(
             "Evidencia insuficiente: existe al menos una asignación cuyo inicio no está "
             "expresado en la fuente (effective_from NOT_STATED) ni determinado por norma; "
@@ -467,7 +467,7 @@ def precedent_confirmed_spellings(session: Session, person_id: str) -> set[str]:
     return set(
         session.execute(
             select(m.IdentityPrecedent.name_normalized).where(
-                m.IdentityPrecedent.subject_type == "person",
+                m.IdentityPrecedent.subject_type == e.EntityKind.PERSON,
                 m.IdentityPrecedent.person_id == person_id,
                 m.IdentityPrecedent.revoked_at.is_(None),
             )

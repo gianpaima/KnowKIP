@@ -6,7 +6,7 @@ FastAPI, MinIO, un proveedor LLM ni otra infraestructura concreta.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -63,6 +63,20 @@ class CaptureRecord:
 
 
 @dataclass(frozen=True)
+class ListingPage:
+    """Una página del índice, tal como la declara la fuente."""
+
+    entries: tuple[ListingEntry, ...]
+    total_declared: int
+    range_from: date
+    range_to: date
+    # Valores de `start` enlazados por la paginación de esta página. El
+    # recolector los usa para saber qué queda por visitar sin suponer un tamaño
+    # de página fijo.
+    pagination_starts: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class FetchResult:
     reference: SourceReference
     content: bytes
@@ -98,6 +112,29 @@ class SourceAdapter(Protocol):
     def fetch(self, reference: SourceReference) -> FetchResult: ...
 
     def parse_source_reference(self, url_or_code: str) -> SourceReference: ...
+
+
+class DeviceFetcher(Protocol):
+    """Lo mínimo para ingerir un dispositivo: resolver su referencia y capturarlo."""
+
+    def parse_source_reference(self, url_or_code: str) -> SourceReference: ...
+
+    def fetch(self, reference: SourceReference) -> FetchResult: ...
+
+
+class ListingSourceAdapter(DeviceFetcher, Protocol):
+    """Lo que el recolector diario necesita de una fuente con índice por fecha.
+
+    Además de capturar dispositivos, recorre el índice devolviendo también sus
+    bytes (el índice es evidencia). Lo implementan el adaptador de El Peruano y
+    el doble de pruebas sin red.
+    """
+
+    source_family: str
+
+    def iter_listing_pages(
+        self, publication_date: date, series: str = "NL"
+    ) -> Iterator[tuple[str, bytes, CaptureRecord, ListingPage]]: ...
 
 
 @runtime_checkable

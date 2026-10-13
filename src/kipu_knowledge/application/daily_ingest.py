@@ -40,11 +40,7 @@ from sqlalchemy.orm import Session
 from kipu_knowledge import CRAWLER_VERSION
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.parsing.html_parser import ParseError
-from kipu_knowledge.adapters.parsing.listing_parser import (
-    ListingPage,
-    ListingParseError,
-    parse_listing,
-)
+from kipu_knowledge.adapters.parsing.listing_parser import ListingParseError, parse_listing
 from kipu_knowledge.adapters.sources.elperuano import BASE_URL, ElPeruanoSourceAdapter
 from kipu_knowledge.adapters.sources.http_capture import (
     CaptureHttpError,
@@ -60,7 +56,13 @@ from kipu_knowledge.application.capture import (
 from kipu_knowledge.application.ingest import IngestService
 from kipu_knowledge.application.source_links import official_publication_item, verified_bytes
 from kipu_knowledge.domain import enums as e
-from kipu_knowledge.domain.contracts import ArtifactStore, CaptureRecord, ListingEntry
+from kipu_knowledge.domain.contracts import (
+    ArtifactStore,
+    CaptureRecord,
+    ListingEntry,
+    ListingPage,
+    ListingSourceAdapter,
+)
 from kipu_knowledge.domain.relevance import RelevanceVerdict, classify_summary
 
 logger = logging.getLogger(__name__)
@@ -116,13 +118,13 @@ class DailyRunResult:
         return tally
 
     @property
-    def status(self) -> str:
+    def status(self) -> e.CrawlRunStatus:
         if self.error_summary:
-            return "FAILED"
+            return e.CrawlRunStatus.FAILED
         problems = {e.CrawlItemStatus.FAILED, e.CrawlItemStatus.RETRY_PENDING}
         if any(item.status in problems for item in self.items):
-            return "PARTIAL"
-        return "COMPLETED"
+            return e.CrawlRunStatus.PARTIAL
+        return e.CrawlRunStatus.COMPLETED
 
 
 class DailyIngestService:
@@ -131,12 +133,12 @@ class DailyIngestService:
         session: Session,
         store: ArtifactStore,
         *,
-        adapter: ElPeruanoSourceAdapter | None = None,
+        adapter: ListingSourceAdapter | None = None,
         ingest_service: IngestService | None = None,
     ) -> None:
         self._session = session
         self._store = store
-        self._adapter = adapter or ElPeruanoSourceAdapter()
+        self._adapter: ListingSourceAdapter = adapter or ElPeruanoSourceAdapter()
         # El mismo adaptador para descubrir y para capturar: comparte el reloj
         # del rate limit, de modo que una corrida diaria no dispara dos series de
         # peticiones independientes contra el mismo host.
@@ -191,7 +193,7 @@ class DailyIngestService:
             result.error_summary = f"{type(exc).__name__}: {exc}"
             logger.error("corrida %s: descubrimiento fallido: %s", issue_code, exc)
             if run_row is not None:
-                run_row.status = "FAILED"
+                run_row.status = e.CrawlRunStatus.FAILED
                 run_row.error_summary = result.error_summary
                 run_row.completed_at = datetime.now(UTC)
                 self._session.flush()
@@ -630,7 +632,8 @@ class DailyIngestService:
         listing_version_id: str | None,
         verdict: RelevanceVerdict,
     ) -> m.CrawlItem:
-        assert run_row is not None
+        if run_row is None:
+            raise RuntimeError("Solo se registran ítems de una corrida real (no dry-run)")
         row = m.CrawlItem(
             crawl_run_id=run_row.id,
             source_series=entry.reference.source_series,

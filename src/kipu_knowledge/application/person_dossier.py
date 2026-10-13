@@ -218,7 +218,7 @@ def _aliases(
     confirmed = set(
         session.execute(
             select(m.IdentityPrecedent.name_normalized).where(
-                m.IdentityPrecedent.subject_type == "person",
+                m.IdentityPrecedent.subject_type == e.EntityKind.PERSON,
                 m.IdentityPrecedent.person_id == person.id,
                 m.IdentityPrecedent.revoked_at.is_(None),
             )
@@ -957,7 +957,7 @@ def _web_claims(session: Session, person_id: str, artifact_version_id: str) -> l
         .join(m.ExtractionRun, m.ExtractionRun.id == m.Assertion.extraction_run_id)
         .where(
             m.ExtractionRun.artifact_version_id == artifact_version_id,
-            m.Assertion.subject_type == "person",
+            m.Assertion.subject_type == e.EntityKind.PERSON,
             m.Assertion.subject_id == person_id,
             m.Assertion.superseded_at.is_(None),
             m.Assertion.predicate.like("web:%"),

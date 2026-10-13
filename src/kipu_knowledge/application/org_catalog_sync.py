@@ -88,7 +88,7 @@ def sync_org_catalog(session: Session, *, dry_run: bool = False) -> SyncReport:
             pending = (
                 session.execute(
                     select(m.ReviewTask).where(
-                        m.ReviewTask.target_type == "organization",
+                        m.ReviewTask.target_type == e.EntityKind.ORGANIZATION,
                         m.ReviewTask.target_id == org.id,
                         m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
                     )

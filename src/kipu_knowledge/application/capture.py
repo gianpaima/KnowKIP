@@ -75,6 +75,51 @@ def store_capture(
 ) -> CaptureOutcome:
     """Persiste bytes ya obtenidos como versión de la representación indicada."""
     _reject_mislabelled(representation, content, capture)
+    stored = upsert_version(
+        session, store, item=item, representation=representation, content=content, capture=capture
+    )
+    if not stored.created:
+        detail = "bytes idénticos a una captura anterior: no se crea versión"
+    elif stored.previous is not None:
+        detail = f"versión nueva encadenada con {stored.previous.sha256[:12]}"
+    else:
+        detail = "primera captura de esta representación"
+    return CaptureOutcome(
+        url=capture.requested_url or "",
+        representation=representation,
+        sha256=stored.version.sha256,
+        version_id=stored.version.id,
+        created=stored.created,
+        byte_length=stored.version.byte_length,
+        detail=detail,
+    )
+
+
+@dataclass(frozen=True)
+class StoredVersion:
+    version: m.ArtifactVersion
+    created: bool
+    # Versión anterior del MISMO artefacto con la que se encadenó (None si es la
+    # primera, o si no se creó versión nueva).
+    previous: m.ArtifactVersion | None
+
+
+def upsert_version(
+    session: Session,
+    store: ArtifactStore,
+    *,
+    item: m.PublicationItem,
+    representation: e.RepresentationType,
+    content: bytes,
+    capture: CaptureRecord,
+) -> StoredVersion:
+    """Guarda los bytes en el CAS y los registra como versión del artefacto.
+
+    Bytes idénticos a una versión existente no crean otra: el CAS ya los tiene y
+    la versión anterior los describe. Una versión nueva se encadena con la
+    última del mismo artefacto (nunca con otra representación). No valida el
+    tipo de contenido: eso es política de quien llama (`store_capture`).
+    """
     stored = store.put_immutable(content)
     artifact = session.execute(
         select(m.Artifact).where(
@@ -98,15 +143,7 @@ def store_capture(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        return CaptureOutcome(
-            url=capture.requested_url or "",
-            representation=representation,
-            sha256=stored.sha256,
-            version_id=existing.id,
-            created=False,
-            byte_length=stored.byte_length,
-            detail="bytes idénticos a una captura anterior: no se crea versión",
-        )
+        return StoredVersion(existing, created=False, previous=None)
 
     previous = (
         session.execute(
@@ -134,19 +171,7 @@ def store_capture(
     )
     session.add(version)
     session.flush()
-    return CaptureOutcome(
-        url=capture.requested_url or "",
-        representation=representation,
-        sha256=stored.sha256,
-        version_id=version.id,
-        created=True,
-        byte_length=stored.byte_length,
-        detail=(
-            f"versión nueva encadenada con {previous.sha256[:12]}"
-            if previous
-            else "primera captura de esta representación"
-        ),
-    )
+    return StoredVersion(version, created=True, previous=previous)
 
 
 def capture_device_pdf(

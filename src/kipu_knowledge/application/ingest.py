@@ -23,10 +23,12 @@ from kipu_knowledge.adapters.extraction.deterministic import DeterministicExtrac
 from kipu_knowledge.adapters.parsing.html_parser import ElPeruanoHtmlParser
 from kipu_knowledge.adapters.resolution.resolver import SimpleEntityResolver
 from kipu_knowledge.adapters.sources.elperuano import BASE_URL, ElPeruanoSourceAdapter
+from kipu_knowledge.application.capture import upsert_version
 from kipu_knowledge.application.corroboration import (
     RULE_VERSION,
     RecitalCandidate,
     RecitalOutcome,
+    RecitalVerdict,
     bare_document_number,
     corroborate_recital,
 )
@@ -39,6 +41,7 @@ from kipu_knowledge.application.legal_effect import (
     record_legal_effect_assertion,
     verdict_for_event,
 )
+from kipu_knowledge.application.reprocess import Supersession
 from kipu_knowledge.application.review_tasks import open_review_task
 from kipu_knowledge.application.source_links import (
     get_or_create_official_gazette,
@@ -56,6 +59,7 @@ from kipu_knowledge.domain.contracts import (
 )
 from kipu_knowledge.domain.extraction_models import (
     EvidenceRef,
+    ExtractedAssignment,
     ExtractedEvent,
     ExtractedIdentifier,
     ExtractionResult,
@@ -194,34 +198,16 @@ class IngestService:
     ) -> IngestOutcome:
         session = self._session
         item = self._get_or_create_publication_item(reference)
-        artifact = self._get_or_create_artifact(item, representation, capture.content_type)
-
-        stored = self._store.put_immutable(content)
-        version = session.execute(
-            select(m.ArtifactVersion).where(
-                m.ArtifactVersion.artifact_id == artifact.id,
-                m.ArtifactVersion.sha256 == stored.sha256,
-            )
-        ).scalar_one_or_none()
-        if version is None:
-            previous = self._latest_version_of(artifact.id)
-            version = m.ArtifactVersion(
-                artifact_id=artifact.id,
-                sha256=stored.sha256,
-                byte_length=stored.byte_length,
-                captured_at=capture.captured_at,
-                http_status=capture.http_status,
-                etag=capture.etag,
-                last_modified=capture.last_modified,
-                response_headers=capture.response_headers or None,
-                requested_url=capture.requested_url,
-                final_url=capture.final_url,
-                object_key=stored.object_key,
-                crawler_version=capture.crawler_version,
-                previous_version_id=previous.id if previous else None,
-            )
-            session.add(version)
-            session.flush()
+        # Captura antes que parsing (regla 4): los bytes quedan en el CAS y
+        # versionados aunque el parser los rechace a continuación.
+        version = upsert_version(
+            session,
+            self._store,
+            item=item,
+            representation=representation,
+            content=content,
+            capture=capture,
+        ).version
 
         existing_doc = session.execute(
             select(m.LegalDocument).where(m.LegalDocument.publication_item_id == item.id)
@@ -247,13 +233,9 @@ class IngestService:
         reprocess: bool,
     ) -> IngestOutcome:
         session = self._session
-        self._carried_sources: list[tuple[str, e.DocumentSourceRole, str]] = []
-        self._precedents_to_repoint: list[tuple[str, str, str | None]] = []
-        self._persons_touched: set[str] = set()
-        self._organizations_touched: set[str] = set()
-        self._positions_touched: set[str] = set()
+        supersession = Supersession(session)
         if reprocess:
-            self._supersede_previous(item)
+            supersession.retire_previous(item)
 
         parsed = self._parser.parse(content, reference)
         # La forma derivable del código manda; la que declara el payload solo
@@ -262,6 +244,52 @@ class IngestService:
         # derivable del código devuelve el visor HTML, no el documento.
         if parsed.pdf_url:
             item.pdf_url = parsed.pdf_url
+        doc = self._create_document(item, version, parsed, supersession.carried_sources)
+        section_rows = self._create_sections(doc, parsed)
+        run, result, outcome_ids = self._extract(doc, version, section_rows, parsed)
+
+        # Las menciones nuevas ya existen: los precedentes humanos que citaban a
+        # las retiradas vuelven a tener origen, y las fichas que la extracción
+        # anterior había creado y esta ya no sostiene se retiran.
+        orphaned_precedents = supersession.repoint_precedents(doc)
+        supersession.drop_persons_without_evidence()
+
+        # El emisor lo declara el índice diario, no el dispositivo; si la
+        # bitácora del recolector lo señala, se registra aquí mismo con su cita
+        # para que ni el reproceso ni el reintento lo dejen vacío.
+        issuer = ensure_document_issuer(session, self._store, doc)
+        # Los huérfanos se evalúan después de reasegurar el emisor: su mención
+        # recién re-creada es un sostén legítimo que el borrado debe ver.
+        supersession.drop_positions_without_holders()
+        supersession.drop_organizations_without_evidence()
+        if reprocess:
+            supersession.drop_variant_tasks_without_premise()
+        issuer_warnings = (
+            [f"emisor declarado pero no registrado ({issuer.outcome}): {issuer.detail}"]
+            if issuer.outcome in (IssuerOutcome.NO_CAPTURE, IssuerOutcome.NO_EVIDENCE)
+            else []
+        )
+
+        return IngestOutcome(
+            publication_item_id=item.id,
+            artifact_version_id=version.id,
+            legal_document_id=doc.id,
+            extraction_run_id=run.id,
+            created=True,
+            event_ids=outcome_ids["events"],
+            assignment_ids=outcome_ids["assignments"],
+            review_task_ids=outcome_ids["tasks"] + orphaned_precedents,
+            warnings=result.warnings + issuer_warnings,
+        )
+
+    def _create_document(
+        self,
+        item: m.PublicationItem,
+        version: m.ArtifactVersion,
+        parsed: ParsedDocument,
+        carried_sources: list[tuple[str, e.DocumentSourceRole, str]],
+    ) -> m.LegalDocument:
+        session = self._session
         doc = m.LegalDocument(
             publication_item_id=item.id,
             document_type_raw=parsed.document_type_raw,
@@ -291,7 +319,7 @@ class IngestService:
         # Las publicaciones corroborantes que un operador enlazó siguen siendo
         # del mismo acto después de re-extraerlo: el acto no cambió, cambió cómo
         # lo leemos. Volverlas a exigir a mano sería perder trabajo humano.
-        for publication_item_id, role, matched_by in self._carried_sources:
+        for publication_item_id, role, matched_by in carried_sources:
             session.add(
                 m.DocumentSource(
                     legal_document_id=doc.id,
@@ -301,7 +329,11 @@ class IngestService:
                 )
             )
         session.flush()
+        return doc
 
+    def _create_sections(
+        self, doc: m.LegalDocument, parsed: ParsedDocument
+    ) -> dict[int, m.DocumentSection]:
         section_rows: dict[int, m.DocumentSection] = {}
         for s in parsed.sections:
             row = m.DocumentSection(
@@ -312,10 +344,20 @@ class IngestService:
                 text_raw=s.text_raw,
                 text_normalized=s.text_normalized,
             )
-            session.add(row)
+            self._session.add(row)
             section_rows[s.order_index] = row
-        session.flush()
+        self._session.flush()
+        return section_rows
 
+    def _extract(
+        self,
+        doc: m.LegalDocument,
+        version: m.ArtifactVersion,
+        section_rows: dict[int, m.DocumentSection],
+        parsed: ParsedDocument,
+    ) -> tuple[m.ExtractionRun, ExtractionResult, dict[str, list[str]]]:
+        """Corre el extractor y persiste su resultado bajo un ExtractionRun."""
+        session = self._session
         run = m.ExtractionRun(
             artifact_version_id=version.id,
             parser_version=PARSER_VERSION,
@@ -341,40 +383,7 @@ class IngestService:
         run.status = e.ExtractionStatus.COMPLETED
         run.completed_at = datetime.now(UTC)
         session.flush()
-
-        # Las menciones nuevas ya existen: los precedentes humanos que citaban a
-        # las retiradas vuelven a tener origen, y las fichas que la extracción
-        # anterior había creado y esta ya no sostiene se retiran.
-        orphaned_precedents = self._repoint_precedents(doc)
-        self._drop_persons_without_evidence()
-
-        # El emisor lo declara el índice diario, no el dispositivo; si la
-        # bitácora del recolector lo señala, se registra aquí mismo con su cita
-        # para que ni el reproceso ni el reintento lo dejen vacío.
-        issuer = ensure_document_issuer(session, self._store, doc)
-        # Los huérfanos se evalúan después de reasegurar el emisor: su mención
-        # recién re-creada es un sostén legítimo que el borrado debe ver.
-        self._drop_positions_without_holders()
-        self._drop_organizations_without_evidence()
-        if reprocess:
-            self._drop_variant_tasks_without_premise()
-        issuer_warnings = (
-            [f"emisor declarado pero no registrado ({issuer.outcome}): {issuer.detail}"]
-            if issuer.outcome in (IssuerOutcome.NO_CAPTURE, IssuerOutcome.NO_EVIDENCE)
-            else []
-        )
-
-        return IngestOutcome(
-            publication_item_id=item.id,
-            artifact_version_id=version.id,
-            legal_document_id=doc.id,
-            extraction_run_id=run.id,
-            created=True,
-            event_ids=outcome_ids["events"],
-            assignment_ids=outcome_ids["assignments"],
-            review_task_ids=outcome_ids["tasks"] + orphaned_precedents,
-            warnings=result.warnings + issuer_warnings,
-        )
+        return run, result, outcome_ids
 
     # ------------------------------------------------------------------
     # Auxiliares
@@ -404,481 +413,6 @@ class IngestService:
         elif row.source_system_id is None:
             row.source_system_id = source.id
         return row
-
-    def _get_or_create_artifact(
-        self,
-        item: m.PublicationItem,
-        representation: e.RepresentationType,
-        media_type: str | None,
-    ) -> m.Artifact:
-        row = self._session.execute(
-            select(m.Artifact).where(
-                m.Artifact.publication_item_id == item.id,
-                m.Artifact.representation_type == representation,
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            row = m.Artifact(
-                publication_item_id=item.id,
-                representation_type=representation,
-                media_type=media_type,
-            )
-            self._session.add(row)
-            self._session.flush()
-        return row
-
-    def _latest_version_of(self, artifact_id: str) -> m.ArtifactVersion | None:
-        """Última versión capturada DEL MISMO artefacto.
-
-        La cadena `previous_version_id` es el histórico de una representación
-        concreta: encadenar la primera captura de un PDF con la última del HTML
-        mezcla dos series distintas y vuelve ilegible el "¿qué cambió respecto
-        de la vez anterior?". El artefacto ya es único por (publicación,
-        representación), así que basta con él.
-        """
-        return (
-            self._session.execute(
-                select(m.ArtifactVersion)
-                .where(m.ArtifactVersion.artifact_id == artifact_id)
-                .order_by(m.ArtifactVersion.captured_at.desc())
-            )
-            .scalars()
-            .first()
-        )
-
-    def _supersede_previous(self, item: m.PublicationItem) -> None:
-        """Reproceso: las afirmaciones anteriores se marcan SUPERSEDED (nunca se
-        borran) y las filas derivadas deterministas se retiran para reconstruirse.
-        La cadena de auditoría completa queda en `assertion` + `extraction_run`."""
-        session = self._session
-        now = datetime.now(UTC)
-        doc = session.execute(
-            select(m.LegalDocument).where(m.LegalDocument.publication_item_id == item.id)
-        ).scalar_one_or_none()
-        if doc is None:
-            return
-        runs = (
-            session.execute(
-                select(m.ExtractionRun)
-                .join(
-                    m.ArtifactVersion, m.ArtifactVersion.id == m.ExtractionRun.artifact_version_id
-                )
-                .join(m.Artifact, m.Artifact.id == m.ArtifactVersion.artifact_id)
-                .where(m.Artifact.publication_item_id == item.id)
-            )
-            .scalars()
-            .all()
-        )
-        for run in runs:
-            for assertion in session.execute(
-                select(m.Assertion).where(m.Assertion.extraction_run_id == run.id)
-            ).scalars():
-                if assertion.review_status not in (
-                    e.ReviewStatus.SUPERSEDED,
-                    e.ReviewStatus.HUMAN_REJECTED,
-                ):
-                    assertion.review_status = e.ReviewStatus.SUPERSEDED
-                    assertion.superseded_at = now
-
-        # Filas derivadas (proyección determinista del documento): se reconstruyen.
-        # El borrado va por fases con flush entre ellas. Los modelos no declaran
-        # `relationship()`, así que la unit of work no deduce que role_assignment y
-        # event_participant dependen de personnel_event —las FKs del metadata no
-        # ordenan por sí solas— y emitía el DELETE del evento primero, violando la
-        # FK. Las fases imponen ese orden explícitamente.
-        event_ids = list(
-            session.execute(
-                select(m.PersonnelEvent.id).where(m.PersonnelEvent.legal_document_id == doc.id)
-            ).scalars()
-        )
-        if event_ids:
-            for row in session.execute(
-                select(m.EventParticipant).where(m.EventParticipant.event_id.in_(event_ids))
-            ).scalars():
-                session.delete(row)
-            for ra in session.execute(
-                select(m.RoleAssignment).where(
-                    m.RoleAssignment.start_event_id.in_(event_ids)
-                    | m.RoleAssignment.end_event_id.in_(event_ids)
-                )
-            ).scalars():
-                # Los puestos y organizaciones que estas asignaciones sostenían
-                # pueden quedar sin nada tras re-extraer; ver
-                # `_drop_positions_without_holders` y
-                # `_drop_organizations_without_evidence`.
-                if ra.position_id:
-                    self._positions_touched.add(ra.position_id)
-                if ra.organization_id:
-                    self._organizations_touched.add(ra.organization_id)
-                session.delete(ra)
-            session.flush()
-            for event in session.execute(
-                select(m.PersonnelEvent).where(m.PersonnelEvent.id.in_(event_ids))
-            ).scalars():
-                # Igual que menciones, puestos y organizaciones: las tareas
-                # PENDING sobre el evento retirado (LINK_AFFECTED_ASSIGNMENT,
-                # EFFECTIVE_DATE_UNSTATED) son residuo de la extracción
-                # reemplazada; la re-extracción abre las suyas.
-                self._drop_pending_tasks_for("personnel_event", event.id)
-                session.delete(event)
-            session.flush()
-        self._detach_evidence_from_superseded_sections(doc)
-        self._release_precedents_from_superseded_mentions(doc)
-        # Personas a las que apuntaban las menciones que van a retirarse: si tras
-        # re-extraer se quedan sin nada que las sostenga, son residuo de la
-        # extracción anterior y no una ficha (ver `_drop_persons_without_evidence`).
-        self._persons_touched = {
-            person_id
-            for person_id in session.execute(
-                select(m.PersonMention.canonical_person_id).where(
-                    m.PersonMention.legal_document_id == doc.id
-                )
-            ).scalars()
-            if person_id
-        }
-
-        table: type[m.Signatory] | type[m.PersonMention] | type[m.DocumentSection]
-        for table in (m.Signatory, m.PersonMention, m.DocumentSection):
-            for derived in session.execute(
-                select(table).where(table.legal_document_id == doc.id)
-            ).scalars():
-                # Las tareas abiertas sobre la mención que se retira son residuo
-                # de la extracción reemplazada: la re-extracción abre las suyas
-                # sobre las menciones nuevas. Sin esto quedaban tareas PENDING
-                # apuntando a filas inexistentes (igual que puestos y orgs).
-                if isinstance(derived, m.PersonMention):
-                    self._drop_pending_tasks_for("person_mention", derived.id)
-                session.delete(derived)
-        # Las menciones de organización se rehacen como las de persona. El emisor
-        # apunta a una de ellas desde el propio documento, así que ese puntero se
-        # suelta antes: la fila que lo satisface está a punto de irse.
-        doc.issuer_mention_id = None
-        session.flush()
-        for org_mention in session.execute(
-            select(m.OrganizationMention).where(m.OrganizationMention.legal_document_id == doc.id)
-        ).scalars():
-            if org_mention.canonical_organization_id:
-                self._organizations_touched.add(org_mention.canonical_organization_id)
-            session.delete(org_mention)
-        session.flush()
-        for reference in session.execute(
-            select(m.DocumentReference).where(m.DocumentReference.source_document_id == doc.id)
-        ).scalars():
-            session.delete(reference)
-
-        # Dónde más está publicado el acto lo estableció un operador con su
-        # motivo (`kipu link-source --matched-by`); no lo deduce nadie. Se
-        # arrastra al documento nuevo en vez de perderse con el viejo. La fila
-        # AUTHORITATIVE no viaja: la vuelve a escribir el propio reproceso.
-        carried: list[tuple[str, e.DocumentSourceRole, str]] = []
-        for source in session.execute(
-            select(m.DocumentSource).where(m.DocumentSource.legal_document_id == doc.id)
-        ).scalars():
-            if source.role != e.DocumentSourceRole.AUTHORITATIVE:
-                carried.append((source.publication_item_id, source.role, source.matched_by))
-            session.delete(source)
-        self._carried_sources = carried
-
-        session.delete(doc)
-        session.flush()
-
-    def _detach_evidence_from_superseded_sections(self, doc: m.LegalDocument) -> None:
-        """Desancla de sus secciones los spans de evidencia antes de retirarlas.
-
-        Una afirmación supersedida conserva su evidencia: eso es lo que la hace
-        auditable (regla 3). Pero la sección es solo el puntero cómodo a dónde
-        estaba el texto según la versión del parser que la produjo, y esa
-        versión es precisamente lo que el reproceso reemplaza. Lo verificable
-        —la cita literal, su sha256, el artefacto y la etiqueta del artículo—
-        vive en el propio span y no se toca; lo que se retira es el puntero.
-
-        Sin esto, el DELETE de `document_section` violaba la FK de
-        `evidence_span` y `kipu reprocess` fallaba entero contra PostgreSQL. En
-        SQLite las FKs no se comprueban por defecto y las pruebas no lo veían.
-        """
-        session = self._session
-        sections = {
-            row.id: row
-            for row in session.execute(
-                select(m.DocumentSection).where(m.DocumentSection.legal_document_id == doc.id)
-            ).scalars()
-        }
-        if not sections:
-            return
-        for span in session.execute(
-            select(m.EvidenceSpan).where(m.EvidenceSpan.document_section_id.in_(list(sections)))
-        ).scalars():
-            section = sections[str(span.document_section_id)]
-            # Dónde estuvo la sección se conserva como dato: quien lea una
-            # afirmación supersedida tiene que poder situar la cita, aunque la
-            # fila que la contenía ya no exista.
-            locator = dict(span.locator_json or {})
-            locator["superseded_section"] = {
-                "order_index": section.order_index,
-                "section_type": str(section.section_type),
-                "label_raw": section.label_raw,
-                "parser_version": PARSER_VERSION,
-            }
-            span.locator_json = locator
-            span.document_section_id = None
-        session.flush()
-
-    def _release_precedents_from_superseded_mentions(self, doc: m.LegalDocument) -> None:
-        """Suelta los precedentes que citan menciones a punto de retirarse.
-
-        Un precedente de identidad cita la mención que motivó la decisión
-        humana. Esa mención desaparece al re-extraer, pero la decisión sigue en
-        pie: lo que el revisor afirmó —"esta grafía, con este cargo, es esta
-        persona"— vive en las columnas del precedente y en su ReviewDecision,
-        no en el puntero. Aquí se anota qué buscar para volver a apuntarlo
-        (`_precedents_to_repoint`) y se suelta el puntero, que es lo único que
-        impedía el DELETE. Si tras la extracción no reaparece una mención
-        equivalente, el precedente queda sin origen y eso lo decide un humano.
-        """
-        session = self._session
-        rows = session.execute(
-            select(m.IdentityPrecedent, m.PersonMention)
-            .join(
-                m.PersonMention, m.PersonMention.id == m.IdentityPrecedent.source_person_mention_id
-            )
-            .where(m.PersonMention.legal_document_id == doc.id)
-        ).all()
-        for precedent, mention in rows:
-            self._precedents_to_repoint.append(
-                (precedent.id, mention.text_normalized, mention.role_context_normalized)
-            )
-            precedent.source_person_mention_id = None
-        session.flush()
-
-    def _drop_persons_without_evidence(self) -> None:
-        """Retira las fichas que la extracción reemplazada había creado y esta no.
-
-        Una `Person` nace de una mención. Si al re-extraer el documento esa
-        mención ya no aparece —cambió el parser, cambió el patrón— la ficha se
-        queda sin nada que afirmar y, peor, la mención equivalente crea una
-        ficha nueva: quedan dos donde hay una persona, una de ellas vacía. La
-        ficha vacía no es un registro, es residuo.
-
-        Solo se retira lo que no sostiene nada: sin menciones, sin asignaciones,
-        sin precedentes que la citen, sin fusión de la que sea origen o destino.
-        Cualquiera de esas cosas es una afirmación o una decisión humana, y
-        entonces la ficha se queda aunque hoy esté callada.
-        """
-        session = self._session
-        for person_id in self._persons_touched:
-            person = session.get(m.Person, person_id)
-            if person is None or person.merged_into_person_id is not None:
-                continue
-            holds = (
-                select(m.PersonMention.id).where(m.PersonMention.canonical_person_id == person_id),
-                select(m.RoleAssignment.id).where(m.RoleAssignment.person_id == person_id),
-                select(m.IdentityPrecedent.id).where(m.IdentityPrecedent.person_id == person_id),
-                select(m.Person.id).where(m.Person.merged_into_person_id == person_id),
-            )
-            if any(session.execute(stmt.limit(1)).first() for stmt in holds):
-                continue
-            session.delete(person)
-        self._persons_touched.clear()
-        session.flush()
-
-    def _drop_pending_tasks_for(self, target_type: str, target_id: str) -> None:
-        """Retira las tareas abiertas sobre una fila que va a borrarse.
-
-        Solo las PENDING sin decisión: son residuo mecánico de la extracción
-        reemplazada, igual que la fila a la que apuntan. Una tarea con decisión
-        —resuelta o descartada— es trabajo humano y se conserva aunque su
-        objetivo desaparezca; la UI ya tolera objetivos ausentes.
-        """
-        session = self._session
-        for task in session.execute(
-            select(m.ReviewTask).where(
-                m.ReviewTask.target_type == target_type,
-                m.ReviewTask.target_id == target_id,
-                m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
-            )
-        ).scalars():
-            has_decision = session.execute(
-                select(m.ReviewDecision.id)
-                .where(m.ReviewDecision.review_task_id == task.id)
-                .limit(1)
-            ).first()
-            if has_decision:
-                continue
-            session.delete(task)
-
-    def _drop_positions_without_holders(self) -> None:
-        """Retira los puestos que la extracción reemplazada creó y esta ya no usa.
-
-        Espejo de `_drop_persons_without_evidence`: un Position nace de una
-        asignación. Si tras re-extraer ninguna asignación lo referencia y ningún
-        CAP lo declaró (PositionSlot), es residuo del patrón anterior —el caso
-        típico: el puesto quedó colgado de una organización fabricada por una
-        coletilla mal recortada— y conservarlo duplicaría el puesto real.
-        """
-        session = self._session
-        for position_id in self._positions_touched:
-            position = session.get(m.Position, position_id)
-            if position is None:
-                continue
-            holds = (
-                select(m.RoleAssignment.id).where(m.RoleAssignment.position_id == position_id),
-                select(m.PositionSlot.id).where(m.PositionSlot.position_id == position_id),
-            )
-            if any(session.execute(stmt.limit(1)).first() for stmt in holds):
-                continue
-            self._drop_pending_tasks_for("position", position_id)
-            session.delete(position)
-        self._positions_touched.clear()
-        session.flush()
-
-    def _drop_organizations_without_evidence(self) -> None:
-        """Retira las organizaciones que ya nada menciona ni usa.
-
-        Una Organization nace de una mención. Si al re-extraer el documento la
-        mención que la creó desaparece —el caso real: "Ministerio de Vivienda,
-        Construcción y Saneamiento, bajo el régimen de la Ley N° 30057" tras
-        corregir el recorte de coletillas— la ficha queda sin nada que afirmar,
-        y peor: su nombre normalizado seguiría enlazando en silencio cualquier
-        documento futuro con el mismo defecto.
-
-        Solo se retira lo que no sostiene nada: sin menciones, sin puestos, sin
-        asignaciones, sin unidades con puestos, y sin ser destino de una fusión
-        humana. Las unidades vacías son filas derivadas y se van con ella.
-        """
-        session = self._session
-        for org_id in self._organizations_touched:
-            org = session.get(m.Organization, org_id)
-            if org is None or org.merged_into_organization_id is not None:
-                continue
-            holds = (
-                select(m.OrganizationMention.id).where(
-                    m.OrganizationMention.canonical_organization_id == org_id
-                ),
-                select(m.Position.id).where(m.Position.organization_id == org_id),
-                select(m.RoleAssignment.id).where(m.RoleAssignment.organization_id == org_id),
-                select(m.Organization.id).where(
-                    m.Organization.merged_into_organization_id == org_id
-                ),
-            )
-            if any(session.execute(stmt.limit(1)).first() for stmt in holds):
-                continue
-            units = (
-                session.execute(
-                    select(m.OrganizationalUnit).where(
-                        m.OrganizationalUnit.organization_id == org_id
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            unit_ids = [unit.id for unit in units]
-            if (
-                unit_ids
-                and session.execute(
-                    select(m.Position.id)
-                    .where(m.Position.organizational_unit_id.in_(unit_ids))
-                    .limit(1)
-                ).first()
-            ):
-                continue
-            # Hijas antes que padres, o la FK autorreferente rechaza el borrado.
-            remaining = {unit.id: unit for unit in units}
-            while remaining:
-                leaves = [
-                    unit
-                    for unit in remaining.values()
-                    if not any(u.parent_unit_id == unit.id for u in remaining.values())
-                ]
-                for unit in leaves:
-                    session.delete(remaining.pop(unit.id))
-                session.flush()
-            self._drop_pending_tasks_for("organization", org_id)
-            session.delete(org)
-        self._organizations_touched.clear()
-        session.flush()
-
-    def _drop_variant_tasks_without_premise(self) -> None:
-        """Cierra las ORG_VARIANT_CHECK abiertas cuya variante similar ya no existe.
-
-        La tarea pregunta "¿es esta organización la misma que aquella parecida?".
-        Cuando el reproceso retira la parecida —era una fabricación del extractor
-        anterior—, la pregunta se queda sin segundo término: se re-evalúa con la
-        misma heurística que la abrió (`similar_org_exists`) y, si ya no hay
-        ninguna candidata, la tarea es residuo. Solo se retiran tareas PENDING y
-        sin decisión: lo que un humano tocó se conserva.
-        """
-        session = self._session
-        for task in session.execute(
-            select(m.ReviewTask).where(
-                m.ReviewTask.task_type == e.ReviewTaskType.ORG_VARIANT_CHECK,
-                m.ReviewTask.target_type == "organization",
-                m.ReviewTask.status == e.ReviewTaskStatus.PENDING,
-            )
-        ).scalars():
-            target = session.get(m.Organization, task.target_id)
-            if (
-                target is not None
-                and target.merged_into_organization_id is None
-                and SimpleEntityResolver.similar_org_exists(session, target.name_normalized)
-                is not None
-            ):
-                continue
-            has_decision = session.execute(
-                select(m.ReviewDecision.id)
-                .where(m.ReviewDecision.review_task_id == task.id)
-                .limit(1)
-            ).first()
-            if has_decision:
-                continue
-            session.delete(task)
-        session.flush()
-
-    def _repoint_precedents(self, doc: m.LegalDocument) -> list[str]:
-        """Vuelve a apuntar cada precedente a su mención en el documento nuevo.
-
-        La equivalencia es exacta —mismo documento, misma grafía normalizada,
-        mismo cargo declarado— porque cualquier cosa más laxa sería decidir una
-        identidad, que es justo lo que un precedente no puede hacerse a sí
-        mismo. Devuelve las tareas abiertas para los que se quedaron sin origen.
-        """
-        session = self._session
-        task_ids: list[str] = []
-        for precedent_id, name_normalized, role_context in self._precedents_to_repoint:
-            precedent = session.get(m.IdentityPrecedent, precedent_id)
-            if precedent is None:
-                continue
-            replacement = (
-                session.execute(
-                    select(m.PersonMention).where(
-                        m.PersonMention.legal_document_id == doc.id,
-                        m.PersonMention.text_normalized == name_normalized,
-                        m.PersonMention.role_context_normalized.is_(None)
-                        if role_context is None
-                        else m.PersonMention.role_context_normalized == role_context,
-                    )
-                )
-                .scalars()
-                .first()
-            )
-            if replacement is not None:
-                precedent.source_person_mention_id = replacement.id
-                continue
-            task = open_review_task(
-                session,
-                task_type=e.ReviewTaskType.ENTITY_RESOLUTION,
-                target_type="identity_precedent",
-                target_id=precedent.id,
-                reason=(
-                    f"El precedente sobre '{name_normalized}' quedó sin la mención que lo "
-                    f"originó: al re-extraer el documento esa mención ya no aparece. La "
-                    f"decisión sigue vigente y se seguirá aplicando; confirmarla o revocarla "
-                    f"es decisión humana."
-                ),
-                priority=2,
-            )
-            task_ids.append(task.id)
-        self._precedents_to_repoint.clear()
-        return task_ids
 
 
 class _ResultPersister:
@@ -1505,6 +1039,25 @@ class _ResultPersister:
     def _persist_event(
         self, extracted: ExtractedEvent, mandates: dict[str, m.Mandate]
     ) -> tuple[m.PersonnelEvent, list[m.RoleAssignment]]:
+        """Persiste un evento por fases; el orden importa y está documentado en cada una."""
+        event, evidence = self._create_event(extracted)
+        legal_verdict = self._legal_effect_for(event)
+        self._flag_unstated_start(extracted, event, legal_verdict)
+        self._record_prior_reference(extracted, evidence)
+        mandate = self._mandate_for(extracted, mandates)
+        recital_verdict = self._recital_verdict(extracted)
+        mention_by_name, conflict_open = self._persist_participants(
+            extracted, event, recital_verdict
+        )
+        assignments = self._persist_assignments(
+            extracted, event, evidence, mandate, mention_by_name, conflict_open=conflict_open
+        )
+        # La proyección a la asignación va al final, cuando ya existen las filas
+        # que la fecha determinada tiene que alcanzar.
+        apply_verdict(self._s, event, legal_verdict)
+        return event, assignments
+
+    def _create_event(self, extracted: ExtractedEvent) -> tuple[m.PersonnelEvent, m.EvidenceSpan]:
         evidence = self._evidence(extracted.evidence)
         event = m.PersonnelEvent(
             legal_document_id=self._doc.id,
@@ -1531,134 +1084,151 @@ class _ResultPersister:
             object_value={"event_type": str(extracted.event_type)},
             confidence=extracted.confidence,
         )
+        return event, evidence
 
-        # Quinta señal: la fecha que el documento no expresa puede estar fijada
-        # por norma (Ley 27594 art. 6 y concordantes). Si la regla la determina,
-        # queda registrada con su fundamento y no hay nada que preguntar; si la
-        # veta —o no cubre este tipo de acto— sigue el camino de siempre.
+    def _legal_effect_for(self, event: m.PersonnelEvent) -> LegalEffectVerdict:
+        """Quinta señal: la fecha que el documento no expresa puede estar fijada
+        por norma (Ley 27594 art. 6 y concordantes). Si la regla la determina,
+        queda registrada con su fundamento y no hay nada que preguntar; si la
+        veta —o no cubre este tipo de acto— sigue el camino de siempre."""
         legal_verdict = verdict_for_event(self._s, event)
-        if legal_verdict.determined:
-            evidence_span = self._publication_date_evidence()
-            if evidence_span is None:
-                legal_verdict = LegalEffectVerdict(
-                    LegalEffectOutcome.VETOED,
-                    "la captura no declara la fecha de publicación en un fragmento citable; "
-                    "sin evidencia no se registra la fecha determinada (regla 2)",
-                    basis=legal_verdict.basis,
-                )
-            else:
-                record_legal_effect_assertion(
-                    self._s, event, legal_verdict, evidence_span, self._run.id
-                )
+        if not legal_verdict.determined:
+            return legal_verdict
+        evidence_span = self._publication_date_evidence()
+        if evidence_span is None:
+            return LegalEffectVerdict(
+                LegalEffectOutcome.VETOED,
+                "la captura no declara la fecha de publicación en un fragmento citable; "
+                "sin evidencia no se registra la fecha determinada (regla 2)",
+                basis=legal_verdict.basis,
+            )
+        record_legal_effect_assertion(self._s, event, legal_verdict, evidence_span, self._run.id)
+        return legal_verdict
 
-        if (
+    def _flag_unstated_start(
+        self,
+        extracted: ExtractedEvent,
+        event: m.PersonnelEvent,
+        legal_verdict: LegalEffectVerdict,
+    ) -> None:
+        if not (
             extracted.effective_from.status == e.DateStatus.NOT_STATED
             and extracted.assignment_effect == e.AssignmentEffect.START
             and not legal_verdict.determined
         ):
-            # Un documento que difiere su vigencia sí dice cuándo empieza a
-            # producir efectos; lo que no hace es dar una fecha que estos datos
-            # permitan calcular. Decirle al revisor que "no expresa la fecha"
-            # cuando el artículo la expresa lo manda a buscar lo que ya tiene.
-            if legal_verdict.deferral is not None:
-                reason = (
-                    "El documento difiere el inicio de efectos a un momento que estos "
-                    f"datos no permiten fechar: {legal_verdict.rationale}. "
-                    "`effective_from` queda NOT_STATED (no se infiere de la fecha de "
-                    "publicación, regla 12)."
-                )
-            else:
-                reason = (
-                    "El documento no expresa fecha efectiva de inicio; queda NOT_STATED "
-                    "(no se infiere de la fecha de publicación, regla 12). "
-                    f"La fecha tampoco quedó determinada por norma: {legal_verdict.rationale}"
-                )
-            self._task(
-                e.ReviewTaskType.EFFECTIVE_DATE_UNSTATED,
-                "personnel_event",
-                event.id,
-                reason,
-                priority=4,
+            return
+        # Un documento que difiere su vigencia sí dice cuándo empieza a
+        # producir efectos; lo que no hace es dar una fecha que estos datos
+        # permitan calcular. Decirle al revisor que "no expresa la fecha"
+        # cuando el artículo la expresa lo manda a buscar lo que ya tiene.
+        if legal_verdict.deferral is not None:
+            reason = (
+                "El documento difiere el inicio de efectos a un momento que estos "
+                f"datos no permiten fechar: {legal_verdict.rationale}. "
+                "`effective_from` queda NOT_STATED (no se infiere de la fecha de "
+                "publicación, regla 12)."
             )
-
-        if extracted.prior_document_number_raw:
-            existing = (
-                self._s.execute(
-                    select(m.DocumentReference).where(
-                        m.DocumentReference.source_document_id == self._doc.id,
-                        m.DocumentReference.reference_type == e.ReferenceType.PRIOR_APPOINTMENT,
-                    )
-                )
-                .scalars()
-                .all()
+        else:
+            reason = (
+                "El documento no expresa fecha efectiva de inicio; queda NOT_STATED "
+                "(no se infiere de la fecha de publicación, regla 12). "
+                f"La fecha tampoco quedó determinada por norma: {legal_verdict.rationale}"
             )
-            already = any(
-                r.target_number_raw in extracted.prior_document_number_raw for r in existing
-            )
-            if not already:
-                self._s.add(
-                    m.DocumentReference(
-                        source_document_id=self._doc.id,
-                        reference_type=e.ReferenceType.PRIOR_APPOINTMENT,
-                        target_number_raw=extracted.prior_document_number_raw,
-                        evidence_span_id=evidence.id,
-                    )
+        self._task(
+            e.ReviewTaskType.EFFECTIVE_DATE_UNSTATED,
+            "personnel_event",
+            event.id,
+            reason,
+            priority=4,
+        )
+
+    def _record_prior_reference(self, extracted: ExtractedEvent, evidence: m.EvidenceSpan) -> None:
+        if not extracted.prior_document_number_raw:
+            return
+        existing = (
+            self._s.execute(
+                select(m.DocumentReference).where(
+                    m.DocumentReference.source_document_id == self._doc.id,
+                    m.DocumentReference.reference_type == e.ReferenceType.PRIOR_APPOINTMENT,
                 )
+            )
+            .scalars()
+            .all()
+        )
+        if any(r.target_number_raw in extracted.prior_document_number_raw for r in existing):
+            return
+        self._s.add(
+            m.DocumentReference(
+                source_document_id=self._doc.id,
+                reference_type=e.ReferenceType.PRIOR_APPOINTMENT,
+                target_number_raw=extracted.prior_document_number_raw,
+                evidence_span_id=evidence.id,
+            )
+        )
 
-        mandate: m.Mandate | None = None
-        if extracted.mandate_hint:
-            mandate = mandates.get(extracted.mandate_hint)
-            if mandate is None:
-                if "constitucional" in extracted.mandate_hint:
-                    mandate = m.Mandate(
-                        mandate_type=e.MandateType.CONSTITUTIONAL_PERIOD,
-                        label="Período constitucional del Presidente de la República",
-                        end_condition_text=extracted.mandate_hint,
-                    )
-                else:
-                    mandate = m.Mandate(
-                        mandate_type=e.MandateType.INSTITUTIONAL_PERIOD,
-                        label="Período institucional del cargo (continúa el del antecesor)",
-                        end_condition_text=extracted.mandate_hint,
-                    )
-                self._s.add(mandate)
-                self._s.flush()
-                mandates[extracted.mandate_hint] = mandate
+    def _mandate_for(
+        self, extracted: ExtractedEvent, mandates: dict[str, m.Mandate]
+    ) -> m.Mandate | None:
+        """Un mandato por pista distinta dentro del documento (colectivos lo comparten)."""
+        if not extracted.mandate_hint:
+            return None
+        mandate = mandates.get(extracted.mandate_hint)
+        if mandate is not None:
+            return mandate
+        if "constitucional" in extracted.mandate_hint:
+            mandate = m.Mandate(
+                mandate_type=e.MandateType.CONSTITUTIONAL_PERIOD,
+                label="Período constitucional del Presidente de la República",
+                end_condition_text=extracted.mandate_hint,
+            )
+        else:
+            mandate = m.Mandate(
+                mandate_type=e.MandateType.INSTITUTIONAL_PERIOD,
+                label="Período institucional del cargo (continúa el del antecesor)",
+                end_condition_text=extracted.mandate_hint,
+            )
+        self._s.add(mandate)
+        self._s.flush()
+        mandates[extracted.mandate_hint] = mandate
+        return mandate
 
-        # Corroboración por recital (cuarta señal): si el considerando declara
-        # quién ejercía exactamente el puesto que este artículo concluye, la
-        # atribución se verifica mecánicamente; si hay contradicción, conflicto.
-        recital_verdict = None
-        recital_participants = [
-            pt
+    def _recital_verdict(self, extracted: ExtractedEvent) -> RecitalVerdict | None:
+        """Corroboración por recital (cuarta señal): si el considerando declara
+        quién ejercía exactamente el puesto que este artículo concluye, la
+        atribución se verifica mecánicamente; si hay contradicción, conflicto."""
+        if extracted.event_type != e.EventType.END_ACTING_ASSIGNMENT:
+            return None
+        candidates = [
+            RecitalCandidate(
+                name=pt.person.text_raw,
+                encargo_position_raw=pt.encargo_position_raw,
+                cited_document_number=pt.cited_document_number_raw,
+                substantive_role_raw=pt.substantive_role_raw,
+            )
             for pt in extracted.participants
             if pt.role == e.ParticipantRole.AFFECTED_PERSON_RECITAL_CANDIDATE
             and pt.person is not None
         ]
-        if recital_participants and extracted.event_type == e.EventType.END_ACTING_ASSIGNMENT:
-            ended_position = (
-                extracted.assignments[0].position_label_raw if extracted.assignments else None
-            )
-            article_numbers = {
-                number
-                for number in [bare_document_number(extracted.prior_document_number_raw)]
-                if number
-            }
-            recital_verdict = corroborate_recital(
-                [
-                    RecitalCandidate(
-                        name=pt.person.text_raw,
-                        encargo_position_raw=pt.encargo_position_raw,
-                        cited_document_number=pt.cited_document_number_raw,
-                        substantive_role_raw=pt.substantive_role_raw,
-                    )
-                    for pt in recital_participants
-                    if pt.person is not None
-                ],
-                ended_position,
-                article_numbers,
-            )
+        if not candidates:
+            return None
+        ended_position = (
+            extracted.assignments[0].position_label_raw if extracted.assignments else None
+        )
+        article_numbers = {
+            number
+            for number in [bare_document_number(extracted.prior_document_number_raw)]
+            if number
+        }
+        return corroborate_recital(candidates, ended_position, article_numbers)
 
+    def _persist_participants(
+        self,
+        extracted: ExtractedEvent,
+        event: m.PersonnelEvent,
+        recital_verdict: RecitalVerdict | None,
+    ) -> tuple[dict[str, m.PersonMention], bool]:
+        """Menciones y participantes del evento; devuelve las menciones por nombre
+        y si quedó abierto un conflicto de recital (una sola tarea por evento)."""
         conflict_open = False
         mention_by_name: dict[str, m.PersonMention] = {}
         for participant in extracted.participants:
@@ -1714,18 +1284,20 @@ class _ResultPersister:
                     confidence=0.9,
                     status=e.ReviewStatus.AUTO_ACCEPTED,
                 )
-            elif recital_verdict is not None and recital_verdict.outcome == RecitalOutcome.CONFLICT:
-                self._assert_(
-                    "personnel_event",
-                    event.id,
-                    "event_affects_person",
-                    p_evidence,
-                    object_type="person_mention",
-                    object_id=mention.id,
-                    object_value={"basis": "recital"},
-                    confidence=participant.confidence,
-                    status=e.ReviewStatus.CANDIDATE,
-                )
+                continue
+            # Sin corroboración, la atribución es candidata y la decide un humano.
+            self._assert_(
+                "personnel_event",
+                event.id,
+                "event_affects_person",
+                p_evidence,
+                object_type="person_mention",
+                object_id=mention.id,
+                object_value={"basis": "recital"},
+                confidence=participant.confidence,
+                status=e.ReviewStatus.CANDIDATE,
+            )
+            if recital_verdict is not None and recital_verdict.outcome == RecitalOutcome.CONFLICT:
                 if not conflict_open:
                     conflict_open = True
                     self._task(
@@ -1736,17 +1308,6 @@ class _ResultPersister:
                         priority=1,
                     )
             else:
-                self._assert_(
-                    "personnel_event",
-                    event.id,
-                    "event_affects_person",
-                    p_evidence,
-                    object_type="person_mention",
-                    object_id=mention.id,
-                    object_value={"basis": "recital"},
-                    confidence=participant.confidence,
-                    status=e.ReviewStatus.CANDIDATE,
-                )
                 self._task(
                     e.ReviewTaskType.LINK_AFFECTED_ASSIGNMENT,
                     "personnel_event",
@@ -1757,50 +1318,74 @@ class _ResultPersister:
                     + (f" ({recital_verdict.rationale})" if recital_verdict else ""),
                     priority=2,
                 )
+        return mention_by_name, conflict_open
 
+    def _assignment_target(
+        self, extracted_assignment: ExtractedAssignment, evidence: m.EvidenceSpan
+    ) -> tuple[m.Organization | None, m.Position | None]:
+        """Organización y puesto de una asignación extraída."""
+        org: m.Organization | None = None
+        unit: m.OrganizationalUnit | None = None
+        if extracted_assignment.org_path and extracted_assignment.org_path.organization_name:
+            org = self._organization(extracted_assignment.org_path.organization_name, evidence)
+            unit = self._unit_chain(org, extracted_assignment.org_path.unit_chain)
+        slot = None
+        if extracted_assignment.position_slot:
+            slot = (
+                extracted_assignment.position_slot.external_scheme,
+                extracted_assignment.position_slot.external_code,
+            )
+        if not extracted_assignment.position_label_raw:
+            return org, None
+        # Con el órgano resuelto, la etiqueta del puesto es el cargo sin la
+        # ruta: la ruta ya vive en organización + unidades, y dejarla dentro
+        # de la etiqueta creaba un Position distinto por cada grafía de la
+        # misma ruta. Sin órgano se conserva la etiqueta completa: recortar
+        # perdería la única seña de a quién pertenece el puesto.
+        position_label = extracted_assignment.position_label_raw
+        if (
+            org is not None
+            and extracted_assignment.org_path
+            and extracted_assignment.org_path.role_label
+        ):
+            position_label = extracted_assignment.org_path.role_label
+        return org, self._position(position_label, org, unit, slot)
+
+    def _assignment_mention(
+        self,
+        extracted_assignment: ExtractedAssignment,
+        mention_by_name: dict[str, m.PersonMention],
+    ) -> m.PersonMention | None:
+        if extracted_assignment.person is not None:
+            mention = mention_by_name.get(extracted_assignment.person.text_raw)
+            if mention is not None:
+                return mention
+            a_evidence = self._evidence(extracted_assignment.person.evidence)
+            return self._person_mention(
+                extracted_assignment.person.text_raw,
+                a_evidence,
+                identifiers=extracted_assignment.person.identifiers,
+            )
+        if len(mention_by_name) == 1:
+            # Evento END sin persona en el artículo: usa el candidato único
+            # del recital (corroborado o ya marcado con tarea de revisión).
+            return next(iter(mention_by_name.values()))
+        return None
+
+    def _persist_assignments(
+        self,
+        extracted: ExtractedEvent,
+        event: m.PersonnelEvent,
+        evidence: m.EvidenceSpan,
+        mandate: m.Mandate | None,
+        mention_by_name: dict[str, m.PersonMention],
+        *,
+        conflict_open: bool,
+    ) -> list[m.RoleAssignment]:
         assignments: list[m.RoleAssignment] = []
         for extracted_assignment in extracted.assignments:
-            org: m.Organization | None = None
-            unit: m.OrganizationalUnit | None = None
-            if extracted_assignment.org_path and extracted_assignment.org_path.organization_name:
-                org = self._organization(extracted_assignment.org_path.organization_name, evidence)
-                unit = self._unit_chain(org, extracted_assignment.org_path.unit_chain)
-            slot = None
-            if extracted_assignment.position_slot:
-                slot = (
-                    extracted_assignment.position_slot.external_scheme,
-                    extracted_assignment.position_slot.external_code,
-                )
-            position = None
-            if extracted_assignment.position_label_raw:
-                # Con el órgano resuelto, la etiqueta del puesto es el cargo sin la
-                # ruta: la ruta ya vive en organización + unidades, y dejarla dentro
-                # de la etiqueta creaba un Position distinto por cada grafía de la
-                # misma ruta. Sin órgano se conserva la etiqueta completa: recortar
-                # perdería la única seña de a quién pertenece el puesto.
-                position_label = extracted_assignment.position_label_raw
-                if (
-                    org is not None
-                    and extracted_assignment.org_path
-                    and extracted_assignment.org_path.role_label
-                ):
-                    position_label = extracted_assignment.org_path.role_label
-                position = self._position(position_label, org, unit, slot)
-
-            ra_mention: m.PersonMention | None = None
-            if extracted_assignment.person is not None:
-                ra_mention = mention_by_name.get(extracted_assignment.person.text_raw)
-                if ra_mention is None:
-                    a_evidence = self._evidence(extracted_assignment.person.evidence)
-                    ra_mention = self._person_mention(
-                        extracted_assignment.person.text_raw,
-                        a_evidence,
-                        identifiers=extracted_assignment.person.identifiers,
-                    )
-            elif len(mention_by_name) == 1:
-                # Evento END sin persona en el artículo: usa el candidato único
-                # del recital (corroborado o ya marcado con tarea de revisión).
-                ra_mention = next(iter(mention_by_name.values()))
+            org, position = self._assignment_target(extracted_assignment, evidence)
+            ra_mention = self._assignment_mention(extracted_assignment, mention_by_name)
             if ra_mention is None:
                 # Sin mención inequívoca no hay asignación que registrar; queda
                 # el evento con su tarea (o el conflicto ya abierto si los
@@ -1869,7 +1454,4 @@ class _ResultPersister:
                 },
                 confidence=extracted.confidence,
             )
-        # La proyección a la asignación va al final, cuando ya existen las filas
-        # que la fecha determinada tiene que alcanzar.
-        apply_verdict(self._s, event, legal_verdict)
-        return event, assignments
+        return assignments

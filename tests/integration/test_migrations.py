@@ -48,6 +48,13 @@ EXPECTED_TABLES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _isolated_from_database_url(monkeypatch):
+    """alembic/env.py prefiere DATABASE_URL sobre sqlalchemy.url: sin esto, una
+    variable exportada en la shell haría migrar (y bajar) la BD real."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 def test_alembic_upgrade_head_creates_all_tables(tmp_path):
     db_path = tmp_path / "migration-check.db"
     url = f"sqlite:///{db_path.as_posix()}"

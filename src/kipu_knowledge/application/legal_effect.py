@@ -356,7 +356,10 @@ def backfill_legal_effect_dates(
                 BackfillResult(event.id, number, BackfillOutcome.VETOED, None, verdict.rationale)
             )
             continue
-        assert doc is not None and verdict.value is not None
+        if doc is None or verdict.value is None:
+            # Un veredicto DETERMINED siempre trae fecha y documento; si no, el
+            # evaluador está roto y no se escribe nada a medias.
+            raise RuntimeError(f"Veredicto DETERMINED incompleto para el evento {event.id}")
         value = verdict.value.isoformat()
         if dry_run:
             results.append(

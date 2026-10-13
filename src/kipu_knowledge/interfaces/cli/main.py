@@ -4,17 +4,30 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 
 from kipu_knowledge.adapters.db.session import session_scope
 from kipu_knowledge.adapters.storage.minio_store import build_store_from_settings
+from kipu_knowledge.logging_config import configure_logging
+
+if TYPE_CHECKING:
+    from kipu_knowledge.application.capture import CaptureOutcome
+    from kipu_knowledge.application.daily_ingest import DailyRunResult, ItemResult
+    from kipu_knowledge.application.ingest import IngestOutcome
 
 app = typer.Typer(
     name="kipu",
     help="Kipu Knowledge: captura, extracción y consulta verificable de normas publicadas.",
     no_args_is_help=True,
 )
+
+
+@app.callback()
+def _main() -> None:
+    # Sin docstring: Typer la usaría como ayuda en vez del `help` de la app.
+    configure_logging()
 
 
 def _fixtures_dir() -> Path:
@@ -25,7 +38,7 @@ def _fixtures_dir() -> Path:
     raise typer.BadParameter("No se encontró el directorio fixtures/")
 
 
-def _print_outcome(outcome) -> None:  # noqa: ANN001
+def _print_outcome(outcome: IngestOutcome) -> None:
     typer.echo(
         f"publicación={outcome.publication_item_id} documento={outcome.legal_document_id} "
         f"nuevo={outcome.created}"
@@ -38,7 +51,7 @@ def _print_outcome(outcome) -> None:  # noqa: ANN001
         typer.secho(f"aviso: {warning}", fg=typer.colors.YELLOW)
 
 
-def _print_item(item) -> None:  # noqa: ANN001
+def _print_item(item: ItemResult) -> None:
     from kipu_knowledge.domain.enums import CrawlItemStatus
 
     color = {
@@ -53,7 +66,7 @@ def _print_item(item) -> None:  # noqa: ANN001
     typer.secho(f"[{item.status}] {item.publication_code} — {item.detail}", fg=color)
 
 
-def _print_daily(result) -> None:  # noqa: ANN001
+def _print_daily(result: DailyRunResult) -> None:
     typer.echo(
         f"corrida={result.crawl_run_id or '(dry-run)'} fecha={result.publication_date} "
         f"edición={result.issue_code} páginas_índice={result.listing_pages} "
@@ -600,7 +613,7 @@ def apply_legal_effect_dates(
     )
 
 
-def _echo_capture(outcome) -> None:  # noqa: ANN001
+def _echo_capture(outcome: CaptureOutcome) -> None:
     color = typer.colors.GREEN if outcome.created else typer.colors.WHITE
     typer.secho(
         f"[{outcome.representation}] {outcome.url}\n"
@@ -701,9 +714,7 @@ def link_source(
 @app.command("enrich-person")
 def enrich_person_cmd(
     person_id: str,
-    url: list[str] = typer.Option(  # noqa: B008 - patrón de Typer
-        [], "--url", help="URL de un artículo admitido (repetible)"
-    ),
+    url: list[str] = typer.Option([], "--url", help="URL de un artículo admitido (repetible)"),
     queries: bool = typer.Option(
         False, "--queries", help="Solo imprime consultas sugeridas para buscar cobertura"
     ),

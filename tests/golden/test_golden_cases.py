@@ -73,7 +73,7 @@ def _actual_payload(code: str) -> dict:
     }
 
 
-@pytest.mark.parametrize("case,code", CASES.items(), ids=list(CASES.keys()))
+@pytest.mark.parametrize(("case", "code"), CASES.items(), ids=list(CASES.keys()))
 def test_golden(case: str, code: str):
     expected = json.loads((EXPECTED / f"{code}.json").read_text(encoding="utf-8"))
     actual = json.loads(json.dumps(_actual_payload(code), sort_keys=True, ensure_ascii=False))

@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +19,7 @@ class Settings(BaseSettings):
 
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "kipu"
-    minio_secret_key: str = ""
+    minio_secret_key: SecretStr = SecretStr("")
     minio_bucket: str = "kipu-artifacts"
     minio_secure: bool = False
 
@@ -36,7 +37,8 @@ class Settings(BaseSettings):
     llm_provider: str = ""
     llm_model: str = ""
     # Clave del proveedor LLM. Solo en .env (gitignored); jamás en el repo.
-    anthropic_api_key: str = ""
+    # SecretStr: nunca aparece en repr(), logs ni trazas.
+    anthropic_api_key: SecretStr = SecretStr("")
 
 
 @lru_cache

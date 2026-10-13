@@ -578,8 +578,10 @@ def extract_person_identifiers(text: str) -> list[tuple[str, str, int, int]]:
     """
     found: list[tuple[str, str, int, int]] = []
     for scheme, pattern in (("DNI", _DNI_RE), ("CARNE_EXTRANJERIA", _CE_RE)):
-        for match in pattern.finditer(text):
-            found.append((scheme, match.group("value"), match.start(), match.end()))
+        found.extend(
+            (scheme, match.group("value"), match.start(), match.end())
+            for match in pattern.finditer(text)
+        )
     return sorted(found, key=lambda item: item[2])
 
 

@@ -48,7 +48,7 @@ _TOTAL_RE = re.compile(r"(\d+)\s*dispositivos?\s+encontrados?")
 _START_RE = re.compile(r"[?&]start=(\d+)")
 
 
-def _smallest_containing(tree, needle: str):  # noqa: ANN001, ANN202
+def _smallest_containing(tree: lxml_html.HtmlElement, needle: str) -> lxml_html.HtmlElement | None:
     """Elemento más específico cuyo texto contiene `needle` (None si ninguno)."""
     candidates = tree.xpath(f"//*[contains(., {needle!r})]")
     if not candidates:
@@ -74,7 +74,7 @@ class ListingPage:
     pagination_starts: tuple[int, ...]
 
 
-def _text(element) -> str:  # noqa: ANN001
+def _text(element: lxml_html.HtmlElement) -> str:
     return collapse_whitespace(element.text_content())
 
 
@@ -83,7 +83,9 @@ def _parse_ddmmyyyy(raw: str) -> date:
     return date(year, month, day)
 
 
-def _entry_from_card(card, series_expected: str, base_url: str, source_family: str):  # noqa: ANN001, ANN202
+def _entry_from_card(
+    card: lxml_html.HtmlElement, series_expected: str, base_url: str, source_family: str
+) -> ListingEntry | None:
     """Convierte una tarjeta del listado en una entrada, o None si no lo es."""
     linked: list[tuple[re.Match[str], Any]] = []
     for anchor in card.xpath(".//a[@href]"):

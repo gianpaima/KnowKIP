@@ -195,7 +195,7 @@ class ElPeruanoHtmlParser:
             )
             order += 1
 
-        def add_table(table) -> None:  # noqa: ANN001 - elemento lxml
+        def add_table(table: lxml_html.HtmlElement) -> None:
             """Segmenta una tabla de la parte resolutiva fila por fila.
 
             La primera fila se toma como cabecera: es lo que significa el orden
@@ -268,11 +268,11 @@ class ElPeruanoHtmlParser:
             if text == code:
                 add(SectionType.PUBLICATION_CODE, text)
                 continue
-            if upper.startswith("VISTOS") or upper.startswith("VISTO:"):
+            if upper.startswith(("VISTOS", "VISTO:")):
                 state = "VISTOS"
                 add(SectionType.VISTOS, text, label=_section_marker(text))
                 continue
-            if upper.startswith("CONSIDERANDO") or upper.startswith("Y CONSIDERANDO"):
+            if upper.startswith(("CONSIDERANDO", "Y CONSIDERANDO")):
                 state = "CONSIDERANDO"
                 add(SectionType.CONSIDERANDO, text, label=_section_marker(text))
                 continue
@@ -341,7 +341,10 @@ class ElPeruanoHtmlParser:
                 f"Campos obligatorios ausentes en {code}: {', '.join(missing)}. "
                 f"HTML posiblemente contaminado o incompleto."
             )
-        assert title_raw and doc_type_raw and number_raw  # para el type checker
+        # Garantizado por el `missing` de arriba; solo estrecha tipos.
+        assert title_raw
+        assert doc_type_raw
+        assert number_raw
 
         return ParsedDocument(
             publication_code=code,

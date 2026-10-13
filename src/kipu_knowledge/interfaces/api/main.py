@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date
 from typing import Any
 
@@ -32,6 +34,14 @@ from kipu_knowledge.interfaces.api.serializers import (
     event_payload,
 )
 from kipu_knowledge.interfaces.review_ui.routes import router as review_ui_router
+from kipu_knowledge.logging_config import configure_logging
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    configure_logging()
+    yield
+
 
 app = FastAPI(
     title="Kipu Knowledge API",
@@ -41,6 +51,7 @@ app = FastAPI(
         "Toda respuesta de hechos incluye evidencia y, cuando la fuente no permite "
         "responder, incertidumbre explicable en lugar de datos inventados."
     ),
+    lifespan=_lifespan,
 )
 app.include_router(review_ui_router)
 

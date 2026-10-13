@@ -79,13 +79,12 @@ class FakeFetcher:
 
 @pytest.fixture
 def sunat_person(ingested_session):
-    person = ingested_session.execute(
+    return ingested_session.execute(
         select(m.Person)
         .join(m.PersonMention, m.PersonMention.canonical_person_id == m.Person.id)
         .where(m.PersonMention.text_normalized == "CESAR ALFONSO LUNA VICTORIA LEON")
         .limit(1)
     ).scalar_one()
-    return person
 
 
 class TestWhitelist:
@@ -297,7 +296,7 @@ class TestClassifierIsNotBlocked:
             model = "test"
             prompt_version = "test/1"
 
-            def classify(self, person_name, full_text):  # noqa: ANN001
+            def classify(self, person_name, full_text):
                 raise AssertionError("no debe llegar a llamarse")
 
         with pytest.raises(ClassificationError, match="mención vinculada"):

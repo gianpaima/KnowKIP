@@ -289,8 +289,7 @@ def backfill_issuers(
         .scalars()
         .all()
     )
-    for doc in docs:
-        results.append(ensure_document_issuer(session, store, doc, dry_run=dry_run))
+    results.extend(ensure_document_issuer(session, store, doc, dry_run=dry_run) for doc in docs)
 
     # Segunda pasada: menciones de emisor registradas cuando el rótulo no
     # resolvía a ninguna organización. El catálogo puede conocerlas hoy (una

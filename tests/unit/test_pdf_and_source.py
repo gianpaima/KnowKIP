@@ -56,7 +56,7 @@ class TestSourcePolicy:
 
     def test_parse_reference_rejects_garbage(self):
         adapter = ElPeruanoSourceAdapter(Settings(live_source_enabled=False))
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="No es una URL o código de dispositivo"):
             adapter.parse_source_reference("https://ejemplo.com/otra-cosa")
 
     def test_discovery_also_respects_the_live_flag(self):

@@ -36,6 +36,7 @@ from kipu_knowledge.adapters.resolution.resolver import SimpleEntityResolver
 from kipu_knowledge.application.legal_effect import determined_payload
 from kipu_knowledge.application.queries import effective_end, effective_start
 from kipu_knowledge.domain import enums as e
+from kipu_knowledge.domain.clock import civil_today
 from kipu_knowledge.domain.normalization import (
     normalize_person_name,
     normalize_position_label,
@@ -192,7 +193,7 @@ def build_dossier(session: Session, person_id: str, on: date | None = None) -> P
     # final, que es donde no afirma nada sobre el orden.
     dossier.appointments.sort(key=_chronology_key, reverse=True)
     dossier.current_roles = [
-        row for row in dossier.appointments if _covers(row, on or date.today())
+        row for row in dossier.appointments if _covers(row, on or civil_today())
     ]
     dossier.signing_capacities = _signing_capacities(session, mentions, assigned_mention_ids)
     dossier.signed_acts = _signed_acts(session, mentions)
@@ -751,24 +752,23 @@ def _unlinked_mentions(session: Session, spellings: list[str]) -> list[dict[str,
     """
     if not spellings:
         return []
-    rows: list[dict[str, Any]] = []
-    for mention in session.execute(
+    mentions = session.execute(
         select(m.PersonMention).where(
             m.PersonMention.text_normalized.in_(spellings),
             m.PersonMention.canonical_person_id.is_(None),
         )
-    ).scalars():
-        rows.append(
-            {
-                "written_as": mention.text_raw,
-                "spelling": mention.text_normalized,
-                "role_context_raw": mention.role_context_raw,
-                "resolution_status": str(mention.resolution_status),
-                "document": _document_of(session, mention.legal_document_id),
-                "evidence": _evidence_of(session, mention.evidence_span_id),
-            }
-        )
-    return rows
+    ).scalars()
+    return [
+        {
+            "written_as": mention.text_raw,
+            "spelling": mention.text_normalized,
+            "role_context_raw": mention.role_context_raw,
+            "resolution_status": str(mention.resolution_status),
+            "document": _document_of(session, mention.legal_document_id),
+            "evidence": _evidence_of(session, mention.evidence_span_id),
+        }
+        for mention in mentions
+    ]
 
 
 def _open_reviews(
@@ -934,17 +934,16 @@ def _web_document_entry(session: Session, web_document_id: str) -> dict[str, Any
         return None
     item = session.get(m.PublicationItem, doc.publication_item_id)
     system = session.get(m.SourceSystem, item.source_system_id) if item else None
-    references: list[dict[str, Any]] = []
-    for reference in session.execute(
-        select(m.WebReference).where(m.WebReference.web_document_id == doc.id)
-    ).scalars():
-        references.append(
-            {
-                "target_number_raw": reference.target_number_raw,
-                "resolved_document": _document_of(session, reference.target_document_id),
-                "evidence": _evidence_of(session, reference.evidence_span_id),
-            }
-        )
+    references: list[dict[str, Any]] = [
+        {
+            "target_number_raw": reference.target_number_raw,
+            "resolved_document": _document_of(session, reference.target_document_id),
+            "evidence": _evidence_of(session, reference.evidence_span_id),
+        }
+        for reference in session.execute(
+            select(m.WebReference).where(m.WebReference.web_document_id == doc.id)
+        ).scalars()
+    ]
     return {
         "web_document_id": doc.id,
         "artifact_version_id": doc.parsed_from_artifact_version_id,

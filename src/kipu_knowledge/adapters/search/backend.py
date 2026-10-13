@@ -69,7 +69,7 @@ class SqlLikeBackend:
         return [dict(r) for r in rows]
 
 
-def search_backend_for(session: Session):  # noqa: ANN201
+def search_backend_for(session: Session) -> PostgresFtsBackend | SqlLikeBackend:
     bind = session.get_bind()
     if bind.dialect.name == "postgresql":
         return PostgresFtsBackend(session)

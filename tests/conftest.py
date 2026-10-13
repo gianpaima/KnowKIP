@@ -166,7 +166,7 @@ def engine():
     # exactamente lo que Postgres rechaza en producción—, así que las pruebas
     # daban por bueno lo que la BD real no acepta.
     @event.listens_for(engine, "connect")
-    def _enforce_foreign_keys(dbapi_connection, _record):  # noqa: ANN001, ANN202
+    def _enforce_foreign_keys(dbapi_connection, _record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()

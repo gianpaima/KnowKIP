@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Sequence
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +26,7 @@ from kipu_knowledge.application.person_dossier import build_dossier, search_pers
 from kipu_knowledge.application.review import ReviewError, ReviewService
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.cargos import structural_cargo
+from kipu_knowledge.domain.clock import civil_today
 from kipu_knowledge.domain.contracts import ArtifactStore
 from kipu_knowledge.domain.legal_effect import LegalEffectVerdict
 from kipu_knowledge.domain.normalization import normalize_org_name, strip_accents
@@ -1308,4 +1308,4 @@ def person_dossier(person_id: str, db: Session = Depends(get_db)) -> HTMLRespons
     dossier = build_dossier(db, person_id)
     if dossier is None:
         raise HTTPException(404, "Persona no encontrada")
-    return _render("person_detail.html", d=dossier, today=date.today())
+    return _render("person_detail.html", d=dossier, today=civil_today())

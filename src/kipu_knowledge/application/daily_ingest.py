@@ -27,6 +27,7 @@ dos veces el mismo día no duplica nada.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -39,7 +40,11 @@ from sqlalchemy.orm import Session
 from kipu_knowledge import CRAWLER_VERSION
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.parsing.html_parser import ParseError
-from kipu_knowledge.adapters.parsing.listing_parser import ListingParseError, parse_listing
+from kipu_knowledge.adapters.parsing.listing_parser import (
+    ListingPage,
+    ListingParseError,
+    parse_listing,
+)
 from kipu_knowledge.adapters.sources.elperuano import BASE_URL, ElPeruanoSourceAdapter
 from kipu_knowledge.adapters.sources.http_capture import (
     CaptureHttpError,
@@ -55,8 +60,10 @@ from kipu_knowledge.application.capture import (
 from kipu_knowledge.application.ingest import IngestService
 from kipu_knowledge.application.source_links import official_publication_item, verified_bytes
 from kipu_knowledge.domain import enums as e
-from kipu_knowledge.domain.contracts import ArtifactStore, ListingEntry
-from kipu_knowledge.domain.relevance import classify_summary
+from kipu_knowledge.domain.contracts import ArtifactStore, CaptureRecord, ListingEntry
+from kipu_knowledge.domain.relevance import RelevanceVerdict, classify_summary
+
+logger = logging.getLogger(__name__)
 
 # Estados HTTP que no significan "este documento no existe". El 404 está en la
 # lista por observación directa: el 2026-08-07 la URL del PDF de 2540861-1
@@ -172,6 +179,7 @@ class DailyIngestService:
             result.crawl_run_id = run_row.id
             _issue, issue_item = ensure_issue(self._session, issue_code)
 
+        logger.info("corrida %s: inicio (dry_run=%s, limit=%s)", issue_code, dry_run, limit)
         try:
             discovered = self._discover(publication_date, series, issue_item, result, dry_run)
         except (
@@ -181,6 +189,7 @@ class DailyIngestService:
             CaptureNetworkError,
         ) as exc:
             result.error_summary = f"{type(exc).__name__}: {exc}"
+            logger.error("corrida %s: descubrimiento fallido: %s", issue_code, exc)
             if run_row is not None:
                 run_row.status = "FAILED"
                 run_row.error_summary = result.error_summary
@@ -266,6 +275,7 @@ class DailyIngestService:
             run_row.status = result.status
             run_row.completed_at = datetime.now(UTC)
             self._session.flush()
+        logger.info("corrida %s: %s %s", issue_code, result.status, result.counts())
         return result
 
     # ------------------------------------------------------------------
@@ -370,8 +380,8 @@ class DailyIngestService:
         issue_item: m.PublicationItem,
         url: str,
         content: bytes,
-        capture,  # noqa: ANN001 - CaptureRecord
-        page,  # noqa: ANN001 - ListingPage
+        capture: CaptureRecord,
+        page: ListingPage,
         publication_date: date,
         series: str,
     ) -> str | None:
@@ -420,7 +430,7 @@ class DailyIngestService:
     def _declares_the_same(
         self,
         version: m.ArtifactVersion,
-        page,  # noqa: ANN001 - ListingPage
+        page: ListingPage,
         publication_date: date,
         series: str,
     ) -> bool:
@@ -567,6 +577,7 @@ class DailyIngestService:
         transitorios— queda pendiente de reintento explícito.
         """
         detail = f"{type(exc).__name__}: {exc}"[:2000]
+        logger.warning("dispositivo con fallo: %s", detail)
         if isinstance(exc, LiveSourceDisabled):
             raise exc  # no es un fallo del dispositivo: la corrida entera no procede
         if isinstance(exc, CaptureHttpError):
@@ -583,6 +594,9 @@ class DailyIngestService:
             return e.CrawlItemStatus.FAILED, detail
         if isinstance(exc, ParseError | ListingParseError | CaptureError | ValueError):
             return e.CrawlItemStatus.FAILED, detail
+        # Excepción no catalogada: puede ser un bug. Se deja la traza completa
+        # para que no se confunda con un fallo transitorio de la fuente.
+        logger.error("excepción no clasificada", exc_info=exc)
         return e.CrawlItemStatus.RETRY_PENDING, detail
 
     def _settle(
@@ -614,7 +628,7 @@ class DailyIngestService:
         run_row: m.CrawlRun | None,
         entry: ListingEntry,
         listing_version_id: str | None,
-        verdict,  # noqa: ANN001 - RelevanceVerdict
+        verdict: RelevanceVerdict,
     ) -> m.CrawlItem:
         assert run_row is not None
         row = m.CrawlItem(

@@ -10,6 +10,8 @@ Produce ExtractionResult (Pydantic estricto). Principios:
 
 from __future__ import annotations
 
+import re
+
 from kipu_knowledge import EXTRACTOR_VERSION
 from kipu_knowledge.domain.enums import (
     ArticleClass,
@@ -370,7 +372,7 @@ class DeterministicExtractor:
     def _individual_start(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         result: ExtractionResult,
         completes_predecessor: bool,
     ) -> None:
@@ -442,7 +444,7 @@ class DeterministicExtractor:
     def _collective_start(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         list_items: list[ParsedSection],
         result: ExtractionResult,
         constitutional_mandate: bool,
@@ -488,7 +490,7 @@ class DeterministicExtractor:
     def _collective_end(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         list_items: list[ParsedSection],
         result: ExtractionResult,
     ) -> None:
@@ -534,7 +536,7 @@ class DeterministicExtractor:
     def _tabular_collective(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         header: ParsedSection | None,
         rows: list[ParsedSection],
         result: ExtractionResult,
@@ -626,9 +628,9 @@ class DeterministicExtractor:
     def _accept_resignation(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         result: ExtractionResult,
-        completes_predecessor: bool,  # noqa: ARG002 - la renuncia no hereda mandato
+        completes_predecessor: bool,  # la renuncia no hereda mandato: no se usa
     ) -> None:
         role_text = p.strip_admin_clauses(p.strip_thanks(m.group("role")))
         role_text, _ = p.extract_position_slot(role_text)
@@ -667,7 +669,9 @@ class DeterministicExtractor:
             )
         )
 
-    def _end_designation(self, article: ParsedSection, m, result: ExtractionResult) -> None:  # noqa: ANN001
+    def _end_designation(
+        self, article: ParsedSection, m: re.Match[str], result: ExtractionResult
+    ) -> None:
         role_text = p.strip_admin_clauses(p.strip_thanks(m.group("role")))
         mention = _mention(article, m.group("name"))
         result.events.append(
@@ -694,7 +698,7 @@ class DeterministicExtractor:
     def _end_acting(
         self,
         article: ParsedSection,
-        m,  # noqa: ANN001
+        m: re.Match[str],
         result: ExtractionResult,
         considerandos: list[ParsedSection],
     ) -> None:
@@ -771,7 +775,9 @@ class DeterministicExtractor:
             )
         )
 
-    def _encargar_person(self, article: ParsedSection, m, result: ExtractionResult) -> None:  # noqa: ANN001
+    def _encargar_person(
+        self, article: ParsedSection, m: re.Match[str], result: ExtractionResult
+    ) -> None:
         resp = m.group("resp").strip()
         end_condition = None
         returning: ExtractedPersonMention | None = None

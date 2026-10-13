@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 
 from kipu_knowledge.adapters.db import models as m
@@ -257,12 +258,8 @@ class TestHumanPath:
         ingested_session.flush()
 
         service = ReviewService(ingested_session)
-        try:
+        with pytest.raises(ReviewError, match="no determina"):
             service.decide(task.id, e.DecisionAction.APPLY_LEGAL_EFFECT_DATE)
-        except ReviewError as exc:
-            assert "no determina" in str(exc)
-        else:  # pragma: no cover - el fallo es el comportamiento esperado
-            raise AssertionError("aplicar la regla sobre un acto no cubierto debía fallar")
         assert event.legal_effect_from is None
 
 
@@ -475,30 +472,22 @@ class TestSettingTheDateByHand:
 
     def test_a_date_without_a_reason_is_refused(self, ingested_session):
         _, task = self._vetoed_event_with_task(ingested_session)
-        try:
+        with pytest.raises(ReviewError, match="auditable"):
             ReviewService(ingested_session).decide(
                 task.id,
                 e.DecisionAction.SET_LEGAL_EFFECT_DATE,
                 payload={"legal_effect_from": "2026-09-01"},
             )
-        except ReviewError as exc:
-            assert "auditable" in str(exc)
-        else:  # pragma: no cover
-            raise AssertionError("una fecha a mano sin motivo no debía aceptarse")
 
     def test_an_unreadable_date_is_refused(self, ingested_session):
         _, task = self._vetoed_event_with_task(ingested_session)
-        try:
+        with pytest.raises(ReviewError, match="AAAA-MM-DD"):
             ReviewService(ingested_session).decide(
                 task.id,
                 e.DecisionAction.SET_LEGAL_EFFECT_DATE,
                 payload={"legal_effect_from": "01/09/2026"},
                 notes="acta",
             )
-        except ReviewError as exc:
-            assert "AAAA-MM-DD" in str(exc)
-        else:  # pragma: no cover
-            raise AssertionError("una fecha ilegible no debía aceptarse")
 
     def test_it_refuses_to_replace_what_the_norm_already_determines(self, ingested_session):
         """Si la regla sí decide, fijarla a mano perdería el fundamento citable
@@ -513,14 +502,10 @@ class TestSettingTheDateByHand:
         )
         ingested_session.add(task)
         ingested_session.flush()
-        try:
+        with pytest.raises(ReviewError, match="APPLY_LEGAL_EFFECT_DATE"):
             ReviewService(ingested_session).decide(
                 task.id,
                 e.DecisionAction.SET_LEGAL_EFFECT_DATE,
                 payload={"legal_effect_from": "2026-09-01"},
                 notes="me lo invento",
             )
-        except ReviewError as exc:
-            assert "APPLY_LEGAL_EFFECT_DATE" in str(exc)
-        else:  # pragma: no cover
-            raise AssertionError("no debía dejar pisar a mano lo que la norma determina")

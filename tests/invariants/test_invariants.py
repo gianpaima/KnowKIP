@@ -6,6 +6,7 @@ import hashlib
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from kipu_knowledge.adapters.db import models as m
@@ -176,9 +177,9 @@ def test_publication_date_spans_still_cut_their_phrase_in_the_capture(ingested_s
 
 
 def test_extracted_date_model_rejects_unfounded_values():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         ExtractedDate(value=date(2026, 8, 6), status=e.DateStatus.NOT_STATED)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         ExtractedDate(value=date(2026, 8, 6), status=e.DateStatus.EXPLICIT, source_phrase=None)
 
 

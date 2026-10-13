@@ -117,7 +117,7 @@ def parse_web_page(content: bytes) -> ParsedWebPage:
     )
 
 
-def _first_article_jsonld(tree) -> dict | None:  # noqa: ANN001 - elemento lxml
+def _first_article_jsonld(tree: lxml_html.HtmlElement) -> dict | None:
     for script in tree.xpath('//script[@type="application/ld+json"]'):
         raw = script.text_content()
         if not raw or not raw.strip():
@@ -134,7 +134,7 @@ def _first_article_jsonld(tree) -> dict | None:  # noqa: ANN001 - elemento lxml
     return None
 
 
-def _flatten_jsonld(data) -> list[dict]:  # noqa: ANN001 - JSON arbitrario
+def _flatten_jsonld(data: object) -> list[dict]:
     if isinstance(data, dict):
         if "@graph" in data and isinstance(data["@graph"], list):
             return [item for item in data["@graph"] if isinstance(item, dict)]
@@ -163,7 +163,7 @@ def _clean(value: str) -> str:
     return collapse_whitespace(html.unescape(value))
 
 
-def _headline(tree, jsonld: dict | None) -> str | None:  # noqa: ANN001
+def _headline(tree: lxml_html.HtmlElement, jsonld: dict | None) -> str | None:
     if jsonld is not None and isinstance(jsonld.get("headline"), str):
         return _clean(jsonld["headline"]) or None
     og = tree.xpath('//meta[@property="og:title"]/@content')
@@ -173,7 +173,7 @@ def _headline(tree, jsonld: dict | None) -> str | None:  # noqa: ANN001
     return _clean(title[0]) if title else None
 
 
-def _dates_raw(tree, jsonld: dict | None) -> tuple[str | None, str | None]:  # noqa: ANN001
+def _dates_raw(tree: lxml_html.HtmlElement, jsonld: dict | None) -> tuple[str | None, str | None]:
     published = modified = None
     if jsonld is not None:
         if isinstance(jsonld.get("datePublished"), str):
@@ -196,7 +196,7 @@ def _parse_iso(raw: str | None) -> datetime | None:
         return None
 
 
-def _author(jsonld: dict | None, tree) -> str | None:  # noqa: ANN001
+def _author(jsonld: dict | None, tree: lxml_html.HtmlElement) -> str | None:
     if jsonld is not None:
         author = jsonld.get("author")
         names: list[str] = []
@@ -211,19 +211,19 @@ def _author(jsonld: dict | None, tree) -> str | None:  # noqa: ANN001
     return _clean(meta[0]) if meta and meta[0].strip() else None
 
 
-def _section(jsonld: dict | None, tree) -> str | None:  # noqa: ANN001
+def _section(jsonld: dict | None, tree: lxml_html.HtmlElement) -> str | None:
     if jsonld is not None and isinstance(jsonld.get("articleSection"), str):
         return _clean(jsonld["articleSection"]) or None
     meta = tree.xpath('//meta[@property="article:section"]/@content')
     return _clean(meta[0]) if meta and meta[0].strip() else None
 
 
-def _language(tree) -> str | None:  # noqa: ANN001
+def _language(tree: lxml_html.HtmlElement) -> str | None:
     lang = tree.xpath("//html/@lang")
     return lang[0].strip()[:10] if lang and lang[0].strip() else None
 
 
-def _canonical(tree) -> str | None:  # noqa: ANN001
+def _canonical(tree: lxml_html.HtmlElement) -> str | None:
     href = tree.xpath('//link[@rel="canonical"]/@href')
     return href[0].strip() if href and href[0].strip() else None
 
@@ -238,7 +238,7 @@ _BODY_CONTAINERS = (
 )
 
 
-def _paragraphs(tree) -> list[str]:  # noqa: ANN001
+def _paragraphs(tree: lxml_html.HtmlElement) -> list[str]:
     for xpath in _BODY_CONTAINERS:
         containers = tree.xpath(xpath)
         if not containers:

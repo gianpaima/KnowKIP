@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -76,6 +77,8 @@ from kipu_knowledge.domain.state_entities import (
     parent_entity,
 )
 from kipu_knowledge.ontology_version import ONTOLOGY_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -326,6 +329,9 @@ class IngestService:
             persister = _ResultPersister(session, doc, run, version, section_rows, parsed)
             outcome_ids = persister.persist(result)
         except Exception:
+            # La fila FAILED se va con el rollback de quien llama; el log es lo
+            # único que sobrevive del intento, así que lleva la traza.
+            logger.exception("extracción fallida en %s", parsed.publication_code)
             run.status = e.ExtractionStatus.FAILED
             run.completed_at = datetime.now(UTC)
             session.flush()

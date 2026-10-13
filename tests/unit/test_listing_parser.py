@@ -58,7 +58,7 @@ def test_entry_carries_what_the_index_declares() -> None:
 def test_listing_of_another_date_is_rejected() -> None:
     """La portada redirige a la fecha de hoy; sin esta guarda se ingeriría el día
     equivocado en silencio."""
-    with pytest.raises(ListingParseError, match="02.08.2026|2026-08-02"):
+    with pytest.raises(ListingParseError, match=r"02.08.2026|2026-08-02"):
         _parse("NL-20260802-start0", date(2026, 8, 7))
 
 

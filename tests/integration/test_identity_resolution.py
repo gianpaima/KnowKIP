@@ -228,7 +228,7 @@ class TestIdentityPrecedent:
         assert not session.execute(select(m.IdentityPrecedent)).scalars().all()
 
         ingest_codes(YANGALI_DOC)
-        ingested = [x for x in _mentions(session, YANGALI) if x.id != seed.id][0]
+        ingested = next(x for x in _mentions(session, YANGALI) if x.id != seed.id)
         assert ingested.resolution_status == e.ResolutionStatus.CANDIDATE_MATCH
 
     def test_split_revokes_the_precedent(self, ingest_codes, session, anchor):
@@ -237,7 +237,7 @@ class TestIdentityPrecedent:
         session.flush()
         seed, _ = self._seed_precedent(session, anchor, person.id)
         ingest_codes(YANGALI_DOC)
-        mention = [x for x in _mentions(session, YANGALI) if x.id != seed.id][0]
+        mention = next(x for x in _mentions(session, YANGALI) if x.id != seed.id)
 
         split_task = m.ReviewTask(
             task_type=e.ReviewTaskType.ENTITY_RESOLUTION,
@@ -321,7 +321,7 @@ class TestGlobalAliasPrecedent:
         seed, _ = self._seed_alias(session, anchor, person.id)  # scope por defecto
 
         ingest_codes(self.SHORT_DOC)
-        mention = [x for x in _mentions(session, self.SHORT) if x.id != seed.id][0]
+        mention = next(x for x in _mentions(session, self.SHORT) if x.id != seed.id)
         # La grafía sembrada ya es un candidato exacto, así que la tarea es de
         # resolución de entidad; lo que importa es que ninguna señal vincula sola.
         assert mention.resolution_status == e.ResolutionStatus.CANDIDATE_MATCH
@@ -393,7 +393,7 @@ class TestGlobalAliasPrecedent:
         person = self._person_for(session, self.LONG)
         seed, _ = self._seed_alias(session, anchor, person.id, scope="global")
         ingest_codes(self.SHORT_DOC)
-        mention = [x for x in _mentions(session, self.SHORT) if x.id != seed.id][0]
+        mention = next(x for x in _mentions(session, self.SHORT) if x.id != seed.id)
 
         split_task = m.ReviewTask(
             task_type=e.ReviewTaskType.ENTITY_RESOLUTION,
@@ -521,11 +521,11 @@ class TestPersonVariantCheck:
         survivor_id = long.canonical_person_id
         assert duplicate_id != survivor_id
 
-        task = [
+        task = next(
             t
             for t in _tasks_for(ingested_session, short.id)
             if t.task_type == e.ReviewTaskType.PERSON_VARIANT_CHECK
-        ][0]
+        )
         ReviewService(ingested_session).decide(
             task.id,
             e.DecisionAction.LINK_ENTITY,
@@ -543,11 +543,11 @@ class TestPersonVariantCheck:
         short = _mentions(ingested_session, "ELMER CUBA BUSTINZA")[0]
         long = _mentions(ingested_session, "ELMER RAFAEL CUBA BUSTINZA")[0]
         duplicate_id = short.canonical_person_id
-        task = [
+        task = next(
             t
             for t in _tasks_for(ingested_session, short.id)
             if t.task_type == e.ReviewTaskType.PERSON_VARIANT_CHECK
-        ][0]
+        )
         ReviewService(ingested_session).decide(
             task.id,
             e.DecisionAction.LINK_ENTITY,

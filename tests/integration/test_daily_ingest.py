@@ -175,7 +175,8 @@ def test_listing_is_rearchived_when_the_edition_changes(session, store, daily_ki
         session, store, adapter=daily_kit.adapter([daily_kit.listing(daily_kit.catalogue, total=4)])
     ).run(daily_kit.run_date, capture_pdf=False)
 
-    grown = daily_kit.catalogue + [
+    grown = [
+        *daily_kit.catalogue,
         ("2540905-2", "Designan miembros del Directorio", "BCRP"),
     ]
     DailyIngestService(

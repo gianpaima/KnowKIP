@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 
-from kipu_knowledge.domain.contracts import StoredObject
+from kipu_knowledge.domain.contracts import ArtifactStore, StoredObject
 
 
 class MinioArtifactStore:
@@ -56,7 +56,7 @@ class MinioArtifactStore:
             raise
 
 
-def build_store_from_settings():  # noqa: ANN201 - tipo depende de configuración
+def build_store_from_settings() -> ArtifactStore:
     """Construye el ArtifactStore configurado (fs por defecto)."""
     from kipu_knowledge.adapters.storage.fs_store import FilesystemArtifactStore
     from kipu_knowledge.config import get_settings
@@ -66,7 +66,7 @@ def build_store_from_settings():  # noqa: ANN201 - tipo depende de configuració
         return MinioArtifactStore(
             endpoint=settings.minio_endpoint,
             access_key=settings.minio_access_key,
-            secret_key=settings.minio_secret_key,
+            secret_key=settings.minio_secret_key.get_secret_value(),
             bucket=settings.minio_bucket,
             secure=settings.minio_secure,
         )

@@ -17,7 +17,7 @@ Reglas que se mantienen:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -394,7 +394,7 @@ def _family_of(base_url: str) -> str:
     return host.replace("www.", "").split(".")[0].upper()[:20]
 
 
-def _date_from_issue_code(issue_code: str, override: str | None):  # noqa: ANN202
+def _date_from_issue_code(issue_code: str, override: str | None) -> date | None:
     if override:
         return datetime.strptime(override, "%Y-%m-%d").replace(tzinfo=UTC).date()
     digits = "".join(c for c in issue_code if c.isdigit())

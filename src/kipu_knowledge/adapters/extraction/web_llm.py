@@ -113,11 +113,11 @@ class AnthropicWebContextClassifier:
             raise WebClassifierNotConfigured(
                 "Configura LLM_PROVIDER=anthropic y LLM_MODEL para habilitar el clasificador"
             )
-        if not settings.anthropic_api_key:
+        if not settings.anthropic_api_key.get_secret_value():
             raise WebClassifierNotConfigured("Configura ANTHROPIC_API_KEY (en .env, nunca en git)")
         self.provider = "anthropic"
         self.model = settings.llm_model
-        self._api_key = settings.anthropic_api_key
+        self._api_key = settings.anthropic_api_key.get_secret_value()
 
     def classify(self, person_name: str, full_text: str) -> list[WebContextClaim]:
         response = httpx.post(

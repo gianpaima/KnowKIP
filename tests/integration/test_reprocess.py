@@ -420,3 +420,40 @@ def test_reprocess_keeps_a_dismissed_task_even_if_its_target_goes_away(session, 
     kept = session.get(m.ReviewTask, task_id)
     assert kept is not None
     assert kept.status == e.ReviewTaskStatus.DISMISSED
+
+
+def test_reprocess_rebuilds_the_declared_identifiers_of_its_mentions(session, ingest_service):
+    """Regresión: `kipu reprocess` abortaba contra PostgreSQL en documentos con DNI.
+
+    `person_identifier` cuelga de la mención que lo declaró y nadie lo retiraba
+    antes de borrar la mención: ForeignKeyViolation. Ninguna prueba reprocesaba
+    un documento con identificadores declarados (caso N, colectivo en tabla con
+    DNI por fila), así que no se veía. Es dato derivado del documento, como la
+    mención: se retira y la re-extracción lo vuelve a escribir desde los bytes.
+    """
+    code = "2540891-1"
+    ingest_service.ingest_fixture(code, FIXTURES_DIR)
+    session.commit()
+    session.expunge_all()
+
+    def identifiers() -> set[tuple[str, str]]:
+        return {
+            (str(scheme), value)
+            for scheme, value in session.execute(
+                select(m.PersonIdentifier.scheme, m.PersonIdentifier.value_normalized)
+            ).all()
+        }
+
+    before = identifiers()
+    assert before, "el caso N declara identificadores"
+
+    ingest_service.reprocess(code)
+    session.commit()
+
+    assert identifiers() == before, "los mismos identificadores, sin duplicar"
+    orphans = session.execute(
+        select(func.count(m.PersonIdentifier.id))
+        .outerjoin(m.PersonMention, m.PersonMention.id == m.PersonIdentifier.person_mention_id)
+        .where(m.PersonMention.id.is_(None))
+    ).scalar_one()
+    assert orphans == 0

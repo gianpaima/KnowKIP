@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from kipu_knowledge import PARSER_VERSION
@@ -132,6 +132,20 @@ class Supersession:
             ).scalars()
             if person_id
         }
+
+        # Los identificadores declarados (DNI, CE) cuelgan de la mención que los
+        # declaró: son dato derivado del documento, igual que ella, y la
+        # re-extracción los vuelve a escribir desde los mismos bytes con su
+        # evidencia. Sin retirarlos antes, el DELETE de la mención viola la FK
+        # en PostgreSQL y el reproceso de un colectivo con DNI no tenía arreglo.
+        mentions_of_doc = select(m.PersonMention.id).where(
+            m.PersonMention.legal_document_id == doc.id
+        )
+        session.execute(
+            delete(m.PersonIdentifier)
+            .where(m.PersonIdentifier.person_mention_id.in_(mentions_of_doc))
+            .execution_options(synchronize_session="fetch")
+        )
 
         table: type[m.Signatory] | type[m.PersonMention] | type[m.DocumentSection]
         for table in (m.Signatory, m.PersonMention, m.DocumentSection):

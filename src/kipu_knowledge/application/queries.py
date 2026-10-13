@@ -6,11 +6,12 @@ explicable con evidencia, nunca una respuesta inventada.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.db import models as m
@@ -371,3 +372,170 @@ def assignments_across_succession(session: Session, organization_id: str) -> lis
             }
         )
     return payload
+
+
+# ---------------------------------------------------------------------------
+# Lecturas de la API pública
+#
+# Las rutas de `interfaces/api` solo dan forma a la respuesta; qué se consulta
+# vive aquí, junto al resto de consultas de dominio.
+# ---------------------------------------------------------------------------
+
+
+def surviving_person(session: Session, person_id: str) -> m.Person | None:
+    """Sigue la cadena de fusiones hasta la ficha vigente (tolera ciclos)."""
+    person = session.get(m.Person, person_id)
+    seen: set[str] = set()
+    while person is not None and person.merged_into_person_id:
+        if person.id in seen:
+            break
+        seen.add(person.id)
+        person = session.get(m.Person, person.merged_into_person_id)
+    return person
+
+
+def list_documents(session: Session, *, limit: int, offset: int = 0) -> Sequence[m.LegalDocument]:
+    return (
+        session.execute(
+            select(m.LegalDocument)
+            .order_by(m.LegalDocument.published_on)
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def document_for_item(session: Session, publication_item_id: str) -> m.LegalDocument | None:
+    return session.execute(
+        select(m.LegalDocument).where(m.LegalDocument.publication_item_id == publication_item_id)
+    ).scalar_one_or_none()
+
+
+def publication_code_for_document(session: Session, document_id: str) -> str | None:
+    doc = session.get(m.LegalDocument, document_id)
+    if doc is None:
+        return None
+    item = session.get(m.PublicationItem, doc.publication_item_id)
+    return item.publication_code if item else None
+
+
+def list_events(
+    session: Session, *, event_type: str | None, limit: int, offset: int = 0
+) -> Sequence[m.PersonnelEvent]:
+    query = select(m.PersonnelEvent).limit(limit).offset(offset)
+    if event_type:
+        query = query.where(m.PersonnelEvent.event_type == event_type)
+    return session.execute(query).scalars().all()
+
+
+def persons_by_spelling(
+    session: Session, name_normalized: str, *, limit: int, offset: int = 0
+) -> Sequence[m.Person]:
+    """Personas con alguna mención vinculada escrita exactamente así.
+
+    Encontrar no es identificar (regla 8): quien llama presenta el resultado
+    como fichas candidatas.
+    """
+    return (
+        session.execute(
+            select(m.Person)
+            .join(m.PersonMention, m.PersonMention.canonical_person_id == m.Person.id)
+            .where(m.PersonMention.text_normalized == name_normalized)
+            .distinct()
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def linked_mentions(session: Session, person_id: str) -> Sequence[m.PersonMention]:
+    return (
+        session.execute(
+            select(m.PersonMention).where(m.PersonMention.canonical_person_id == person_id)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def precedent_confirmed_spellings(session: Session, person_id: str) -> set[str]:
+    """Grafías respaldadas por una decisión humana vigente sobre esta persona."""
+    return set(
+        session.execute(
+            select(m.IdentityPrecedent.name_normalized).where(
+                m.IdentityPrecedent.subject_type == "person",
+                m.IdentityPrecedent.person_id == person_id,
+                m.IdentityPrecedent.revoked_at.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def position_slots(session: Session, position_id: str) -> Sequence[m.PositionSlot]:
+    return (
+        session.execute(select(m.PositionSlot).where(m.PositionSlot.position_id == position_id))
+        .scalars()
+        .all()
+    )
+
+
+def organization_units(session: Session, organization_id: str) -> Sequence[m.OrganizationalUnit]:
+    return (
+        session.execute(
+            select(m.OrganizationalUnit).where(
+                m.OrganizationalUnit.organization_id == organization_id
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def organization_positions(session: Session, organization_id: str) -> Sequence[m.Position]:
+    return (
+        session.execute(select(m.Position).where(m.Position.organization_id == organization_id))
+        .scalars()
+        .all()
+    )
+
+
+def list_review_tasks(session: Session, *, status: str, limit: int) -> Sequence[m.ReviewTask]:
+    return (
+        session.execute(
+            select(m.ReviewTask)
+            .where(m.ReviewTask.status == status)
+            .order_by(m.ReviewTask.priority, m.ReviewTask.created_at)
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+
+def list_identity_precedents(
+    session: Session, *, include_revoked: bool, limit: int
+) -> Sequence[m.IdentityPrecedent]:
+    stmt = select(m.IdentityPrecedent).order_by(m.IdentityPrecedent.created_at.desc()).limit(limit)
+    if not include_revoked:
+        stmt = stmt.where(m.IdentityPrecedent.revoked_at.is_(None))
+    return session.execute(stmt).scalars().all()
+
+
+def precedent_application_counts(session: Session, precedent_ids: Sequence[str]) -> dict[str, int]:
+    """Menciones vinculadas por cada precedente, en una sola consulta."""
+    if not precedent_ids:
+        return {}
+    rows = session.execute(
+        select(m.PersonMention.identity_precedent_id, func.count())
+        .where(m.PersonMention.identity_precedent_id.in_(precedent_ids))
+        .group_by(m.PersonMention.identity_precedent_id)
+    ).all()
+    counts = dict.fromkeys(precedent_ids, 0)
+    counts.update({str(pid): int(n) for pid, n in rows})
+    return counts

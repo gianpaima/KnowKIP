@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.resolution.resolver import SimpleEntityResolver
 from kipu_knowledge.application.legal_effect import determined_payload
-from kipu_knowledge.application.queries import effective_end, effective_start
+from kipu_knowledge.application.queries import effective_end, effective_start, surviving_person
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.clock import civil_today
 from kipu_knowledge.domain.normalization import (
@@ -128,7 +128,7 @@ def search_persons(session: Session, query: str, limit: int = 25) -> list[Person
     resolver = SimpleEntityResolver(session)
     hits: dict[str, PersonHit] = {}
     for person_id, spellings in matched_by_person.items():
-        survivor = _surviving_person(session, person_id)
+        survivor = surviving_person(session, person_id)
         if survivor is None or survivor.id in hits:
             continue
         sharing = max(
@@ -147,18 +147,6 @@ def search_persons(session: Session, query: str, limit: int = 25) -> list[Person
             persons_sharing_spelling=sharing,
         )
     return sorted(hits.values(), key=lambda hit: hit.preferred_name)[:limit]
-
-
-def _surviving_person(session: Session, person_id: str) -> m.Person | None:
-    """Sigue la cadena de fusiones hasta la ficha vigente."""
-    person = session.get(m.Person, person_id)
-    seen: set[str] = set()
-    while person is not None and person.merged_into_person_id:
-        if person.id in seen:
-            break
-        seen.add(person.id)
-        person = session.get(m.Person, person.merged_into_person_id)
-    return person
 
 
 # ---------------------------------------------------------------------------

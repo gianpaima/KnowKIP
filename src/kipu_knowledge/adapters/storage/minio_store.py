@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 
-from kipu_knowledge.domain.contracts import ArtifactStore, StoredObject
+from kipu_knowledge.domain.contracts import StoredObject
 
 
 class MinioArtifactStore:
@@ -54,20 +54,3 @@ class MinioArtifactStore:
             if exc.code in {"NoSuchKey", "NoSuchObject"}:
                 return False
             raise
-
-
-def build_store_from_settings() -> ArtifactStore:
-    """Construye el ArtifactStore configurado (fs por defecto)."""
-    from kipu_knowledge.adapters.storage.fs_store import FilesystemArtifactStore
-    from kipu_knowledge.config import get_settings
-
-    settings = get_settings()
-    if settings.artifact_store == "minio":
-        return MinioArtifactStore(
-            endpoint=settings.minio_endpoint,
-            access_key=settings.minio_access_key,
-            secret_key=settings.minio_secret_key.get_secret_value(),
-            bucket=settings.minio_bucket,
-            secure=settings.minio_secure,
-        )
-    return FilesystemArtifactStore(settings.artifact_fs_root)

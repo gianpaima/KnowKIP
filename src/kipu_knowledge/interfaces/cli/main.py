@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import typer
 
 from kipu_knowledge.adapters.db.session import session_scope
-from kipu_knowledge.adapters.storage.minio_store import build_store_from_settings
+from kipu_knowledge.bootstrap import build_source_adapter, build_store
 from kipu_knowledge.logging_config import configure_logging
 
 if TYPE_CHECKING:
@@ -96,7 +96,7 @@ def ingest_device(url: str) -> None:
     from kipu_knowledge.application.ingest import IngestService
 
     with session_scope() as session:
-        service = IngestService(session, build_store_from_settings())
+        service = IngestService(session, build_store())
         _print_outcome(service.ingest_url(url))
 
 
@@ -109,7 +109,7 @@ def ingest_file(
     from kipu_knowledge.application.ingest import IngestService
 
     with session_scope() as session:
-        service = IngestService(session, build_store_from_settings())
+        service = IngestService(session, build_store())
         _print_outcome(service.ingest_file(path, publication_code))
 
 
@@ -119,7 +119,7 @@ def ingest_fixture(fixture_name: str) -> None:
     from kipu_knowledge.application.ingest import IngestService
 
     with session_scope() as session:
-        service = IngestService(session, build_store_from_settings())
+        service = IngestService(session, build_store())
         _print_outcome(service.ingest_fixture(fixture_name, _fixtures_dir()))
 
 
@@ -129,7 +129,7 @@ def reprocess(publication_code: str = typer.Option(..., "--publication-code")) -
     from kipu_knowledge.application.ingest import IngestService
 
     with session_scope() as session:
-        service = IngestService(session, build_store_from_settings())
+        service = IngestService(session, build_store())
         _print_outcome(service.reprocess(publication_code))
 
 
@@ -210,11 +210,10 @@ def discover(
     series: str = typer.Option("NL", "--series", help="Serie del diario (NL = Normas Legales)"),
 ) -> None:
     """Lista los dispositivos que la fuente publicó en una fecha (no ingiere nada)."""
-    from kipu_knowledge.adapters.sources.elperuano import ElPeruanoSourceAdapter
     from kipu_knowledge.domain.enums import Relevance
     from kipu_knowledge.domain.relevance import classify_summary
 
-    entries = ElPeruanoSourceAdapter().discover_entries(date.fromisoformat(for_date), series)
+    entries = build_source_adapter().discover_entries(date.fromisoformat(for_date), series)
     for entry in entries:
         verdict = classify_summary(entry.summary_raw)
         color = {
@@ -245,7 +244,7 @@ def ingest_date(
     from kipu_knowledge.application.daily_ingest import DailyIngestService
 
     with session_scope() as session:
-        service = DailyIngestService(session, build_store_from_settings())
+        service = DailyIngestService(session, build_store())
         result = service.run(
             date.fromisoformat(for_date),
             series,
@@ -278,7 +277,7 @@ def retry_pending(
     from kipu_knowledge.application.daily_ingest import DailyIngestService
 
     with session_scope() as session:
-        service = DailyIngestService(session, build_store_from_settings())
+        service = DailyIngestService(session, build_store())
         results = service.retry_pending(
             limit=limit, capture_pdf=not no_pdf, include_failed=include_failed
         )
@@ -515,7 +514,7 @@ def backfill_source_links(
     reproducible y no depende de que la fuente siga en pie."""
     from kipu_knowledge.application.source_links import LinkOutcome, backfill_pdf_urls
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         results = backfill_pdf_urls(session, store, dry_run=dry_run)
     if not results:
@@ -548,7 +547,7 @@ def backfill_issuers_cmd(
     los documentos que ningún índice declaró quedan como están, dicho por qué."""
     from kipu_knowledge.application.issuer import IssuerOutcome, backfill_issuers
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         results = backfill_issuers(session, store, dry_run=dry_run)
     if not results:
@@ -589,7 +588,7 @@ def apply_legal_effect_dates(
         backfill_legal_effect_dates,
     )
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         results = backfill_legal_effect_dates(session, store, dry_run=dry_run)
     if not results:
@@ -632,7 +631,7 @@ def capture_pdf(
     sobrevive a que la fuente reorganice su sitio."""
     from kipu_knowledge.application.capture import capture_device_pdf
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         outcome = capture_device_pdf(session, store, publication_code)
     _echo_capture(outcome)
@@ -645,7 +644,7 @@ def recapture(
     """Re-captura el HTML y abre versión nueva solo si los bytes cambiaron."""
     from kipu_knowledge.application.capture import recapture_html
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         outcome = recapture_html(session, store, publication_code)
     _echo_capture(outcome)
@@ -658,7 +657,7 @@ def capture_issue_cmd(
     """Captura el cuadernillo de una edición y lo registra como PublicationIssue."""
     from kipu_knowledge.application.capture import capture_issue
 
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         issue, outcome = capture_issue(session, store, issue_code)
         typer.echo(f"edición {issue.issue_code} · fecha {issue.publication_date or 'no expresada'}")
@@ -691,7 +690,7 @@ def link_source(
     from kipu_knowledge.domain import enums as e
 
     parts = urlsplit(url)
-    store = build_store_from_settings()
+    store = build_store()
     with session_scope() as session:
         item, outcomes = link_external_source(
             session,
@@ -737,7 +736,7 @@ def enrich_person_cmd(
                 for query in suggested_queries(session, person_id):
                     typer.echo(query)
                 return
-            report = enrich_person(session, build_store_from_settings(), person_id, list(url))
+            report = enrich_person(session, build_store(), person_id, list(url))
         except EnrichmentError as exc:
             typer.secho(str(exc), fg=typer.colors.RED)
             raise typer.Exit(code=1) from exc
@@ -775,9 +774,7 @@ def classify_web_context_cmd(web_document_id: str) -> None:
         raise typer.Exit(code=1) from exc
     with session_scope() as session:
         try:
-            report = classify_web_document(
-                session, build_store_from_settings(), classifier, web_document_id
-            )
+            report = classify_web_document(session, build_store(), classifier, web_document_id)
         except ClassificationError as exc:
             typer.secho(str(exc), fg=typer.colors.RED)
             raise typer.Exit(code=1) from exc

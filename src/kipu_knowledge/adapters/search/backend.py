@@ -67,10 +67,3 @@ class SqlLikeBackend:
             self._session.execute(sql, {"pattern": f"%{query}%", "limit": limit}).mappings().all()
         )
         return [dict(r) for r in rows]
-
-
-def search_backend_for(session: Session) -> PostgresFtsBackend | SqlLikeBackend:
-    bind = session.get_bind()
-    if bind.dialect.name == "postgresql":
-        return PostgresFtsBackend(session)
-    return SqlLikeBackend(session)

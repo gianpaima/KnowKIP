@@ -7,14 +7,14 @@ from functools import lru_cache
 
 from sqlalchemy.orm import Session
 
-from kipu_knowledge.adapters.db.session import get_session_factory
-from kipu_knowledge.adapters.storage.minio_store import build_store_from_settings
+from kipu_knowledge.adapters.db.session import session_scope
+from kipu_knowledge.bootstrap import build_store
 from kipu_knowledge.domain.contracts import ArtifactStore
 
 
 @lru_cache
 def _store_singleton() -> ArtifactStore:
-    return build_store_from_settings()
+    return build_store()
 
 
 def get_store() -> ArtifactStore:
@@ -22,12 +22,6 @@ def get_store() -> ArtifactStore:
 
 
 def get_db() -> Iterator[Session]:
-    session = get_session_factory()()
-    try:
+    """Una unidad de trabajo por request (commit al terminar, rollback si falla)."""
+    with session_scope() as session:
         yield session
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()

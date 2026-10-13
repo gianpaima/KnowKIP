@@ -8,13 +8,13 @@ from datetime import date
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from kipu_knowledge import __version__
 from kipu_knowledge.adapters.db import models as m
 from kipu_knowledge.adapters.resolution.resolver import SimpleEntityResolver
-from kipu_knowledge.adapters.search.backend import search_backend_for
+from kipu_knowledge.application import queries
 from kipu_knowledge.application.export import export_document_jsonld, export_document_rdf
 from kipu_knowledge.application.queries import (
     assignments_for_person,
@@ -24,6 +24,7 @@ from kipu_knowledge.application.queries import (
 )
 from kipu_knowledge.application.review import ReviewError, ReviewService
 from kipu_knowledge.application.source_links import official_publication_item
+from kipu_knowledge.bootstrap import build_search_backend
 from kipu_knowledge.domain import enums as e
 from kipu_knowledge.domain.normalization import normalize_person_name
 from kipu_knowledge.interfaces.api.deps import get_db
@@ -81,16 +82,7 @@ def list_documents(
     limit: int = Query(50, le=200),
     offset: int = 0,
 ) -> dict[str, Any]:
-    docs = (
-        db.execute(
-            select(m.LegalDocument)
-            .order_by(m.LegalDocument.published_on)
-            .limit(limit)
-            .offset(offset)
-        )
-        .scalars()
-        .all()
-    )
+    docs = queries.list_documents(db, limit=limit, offset=offset)
     return {"items": [document_payload(db, d) for d in docs], "count": len(docs)}
 
 
@@ -101,9 +93,7 @@ def get_document_by_source(
     item = official_publication_item(db, publication_code, series)
     if item is None:
         raise HTTPException(404, "Publicación no encontrada")
-    doc = db.execute(
-        select(m.LegalDocument).where(m.LegalDocument.publication_item_id == item.id)
-    ).scalar_one_or_none()
+    doc = queries.document_for_item(db, item.id)
     if doc is None:
         raise HTTPException(404, "Publicación capturada pero sin documento parseado")
     payload = document_payload(db, doc, detail=True)
@@ -131,11 +121,9 @@ def list_events(
     db: Session = Depends(get_db),
     event_type: str | None = None,
     limit: int = Query(50, le=200),
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
-    query = select(m.PersonnelEvent).limit(limit)
-    if event_type:
-        query = query.where(m.PersonnelEvent.event_type == event_type)
-    events = db.execute(query).scalars().all()
+    events = queries.list_events(db, event_type=event_type, limit=limit, offset=offset)
     return {"items": [event_payload(db, ev) for ev in events], "count": len(events)}
 
 
@@ -157,6 +145,7 @@ def find_persons(
     name: str,
     db: Session = Depends(get_db),
     limit: int = Query(20, le=100),
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     """Busca personas por cualquiera de sus grafías, no solo por el nombre preferido.
 
@@ -171,26 +160,11 @@ def find_persons(
     normalized = normalize_person_name(name)
     if not normalized:
         raise HTTPException(422, "El parámetro 'name' no puede estar vacío")
-    rows = (
-        db.execute(
-            select(m.Person)
-            .join(m.PersonMention, m.PersonMention.canonical_person_id == m.Person.id)
-            .where(m.PersonMention.text_normalized == normalized)
-            .distinct()
-            .limit(limit)
-        )
-        .scalars()
-        .all()
-    )
+    rows = queries.persons_by_spelling(db, normalized, limit=limit, offset=offset)
     resolver = SimpleEntityResolver(db)
     items = []
     for person in rows:
-        survivor = person
-        while survivor.merged_into_person_id:
-            nxt = db.get(m.Person, survivor.merged_into_person_id)
-            if nxt is None or nxt.id == survivor.id:
-                break
-            survivor = nxt
+        survivor = queries.surviving_person(db, person.id) or person
         items.append(
             {
                 "id": survivor.id,
@@ -211,24 +185,10 @@ def get_person(person_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     person = db.get(m.Person, person_id)
     if person is None:
         raise HTTPException(404, "Persona no encontrada")
-    mentions = (
-        db.execute(select(m.PersonMention).where(m.PersonMention.canonical_person_id == person.id))
-        .scalars()
-        .all()
-    )
+    mentions = queries.linked_mentions(db, person.id)
     # Grafías respaldadas por una decisión humana vigente: el resto son alias de
     # hecho (así la nombró un documento), no alias autorizados a vincular.
-    confirmed = set(
-        db.execute(
-            select(m.IdentityPrecedent.name_normalized).where(
-                m.IdentityPrecedent.subject_type == "person",
-                m.IdentityPrecedent.person_id == person.id,
-                m.IdentityPrecedent.revoked_at.is_(None),
-            )
-        )
-        .scalars()
-        .all()
-    )
+    confirmed = queries.precedent_confirmed_spellings(db, person.id)
     alias_counts: dict[str, int] = {}
     for mention in mentions:
         alias_counts[mention.text_normalized] = alias_counts.get(mention.text_normalized, 0) + 1
@@ -275,11 +235,7 @@ def get_position(position_id: str, db: Session = Depends(get_db)) -> dict[str, A
         if position.organizational_unit_id
         else None
     )
-    slots = (
-        db.execute(select(m.PositionSlot).where(m.PositionSlot.position_id == position.id))
-        .scalars()
-        .all()
-    )
+    slots = queries.position_slots(db, position.id)
     return {
         "id": position.id,
         "preferred_label": position.preferred_label,
@@ -325,22 +281,9 @@ def get_organization(organization_id: str, db: Session = Depends(get_db)) -> dic
     org = db.get(m.Organization, organization_id)
     if org is None:
         raise HTTPException(404, "Organización no encontrada")
-    units = (
-        db.execute(
-            select(m.OrganizationalUnit).where(m.OrganizationalUnit.organization_id == org.id)
-        )
-        .scalars()
-        .all()
-    )
-    positions = (
-        db.execute(select(m.Position).where(m.Position.organization_id == org.id)).scalars().all()
-    )
-    from kipu_knowledge.application.queries import (
-        assignments_across_succession,
-        succession_chain_ids,
-    )
-
-    chain = succession_chain_ids(db, org.id)
+    units = queries.organization_units(db, org.id)
+    positions = queries.organization_positions(db, org.id)
+    chain = queries.succession_chain_ids(db, org.id)
     succession = [
         {
             "id": era.id,
@@ -364,7 +307,7 @@ def get_organization(organization_id: str, db: Session = Depends(get_db)) -> dic
         # la más antigua) y las asignaciones a través de todas las épocas: la
         # materia prima de "¿cuántos ministros tuvo X?" sin colapsar la historia.
         "succession": succession,
-        "assignments_across_succession": assignments_across_succession(db, org.id),
+        "assignments_across_succession": queries.assignments_across_succession(db, org.id),
     }
 
 
@@ -387,16 +330,7 @@ def list_review_tasks(
     status: str = "PENDING",
     limit: int = Query(100, le=500),
 ) -> dict[str, Any]:
-    tasks = (
-        db.execute(
-            select(m.ReviewTask)
-            .where(m.ReviewTask.status == status)
-            .order_by(m.ReviewTask.priority, m.ReviewTask.created_at)
-            .limit(limit)
-        )
-        .scalars()
-        .all()
-    )
+    tasks = queries.list_review_tasks(db, status=status, limit=limit)
     return {
         "items": [
             {
@@ -426,10 +360,8 @@ def list_identity_precedents(
     y con qué alcance: `office` cuando la decisión se ató al cargo declarado,
     `global` cuando el revisor declaró la grafía como alias de la persona.
     """
-    stmt = select(m.IdentityPrecedent).order_by(m.IdentityPrecedent.created_at.desc()).limit(limit)
-    if not include_revoked:
-        stmt = stmt.where(m.IdentityPrecedent.revoked_at.is_(None))
-    rows = db.execute(stmt).scalars().all()
+    rows = queries.list_identity_precedents(db, include_revoked=include_revoked, limit=limit)
+    applied = queries.precedent_application_counts(db, [p.id for p in rows])
     return {
         "items": [
             {
@@ -443,11 +375,7 @@ def list_identity_precedents(
                 else None,
                 "review_decision_id": p.review_decision_id,
                 "reviewer": p.reviewer,
-                "applied_to_mentions": db.execute(
-                    select(func.count())
-                    .select_from(m.PersonMention)
-                    .where(m.PersonMention.identity_precedent_id == p.id)
-                ).scalar_one(),
+                "applied_to_mentions": applied[p.id],
                 "created_at": p.created_at.isoformat() if p.created_at else None,
                 "revoked_at": p.revoked_at.isoformat() if p.revoked_at else None,
                 "revoked_reason": p.revoked_reason,
@@ -487,17 +415,15 @@ def search(
     db: Session = Depends(get_db),
     limit: int = Query(20, le=100),
 ) -> dict[str, Any]:
-    backend = search_backend_for(db)
+    backend = build_search_backend(db)
     return {"query": q, "items": backend.search(q, limit)}
 
 
 def _resolve_code(document_id: str, db: Session) -> str:
-    doc = db.get(m.LegalDocument, document_id)
-    if doc is None:
+    code = queries.publication_code_for_document(db, document_id)
+    if code is None:
         raise HTTPException(404, "Documento no encontrado")
-    item = db.get(m.PublicationItem, doc.publication_item_id)
-    assert item is not None
-    return item.publication_code
+    return code
 
 
 @app.get("/v1/exports/documents/{document_id}.jsonld")

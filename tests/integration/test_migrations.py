@@ -51,6 +51,7 @@ EXPECTED_TABLES = {
     "contractor",
     "procurement_record",
     "conosce_loaded_period",
+    "integrity_signal",
 }
 
 

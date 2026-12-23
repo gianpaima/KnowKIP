@@ -961,3 +961,44 @@ class ConosceLoadedPeriod(PKMixin, Base):
     source_kind: Mapped[str] = mapped_column(String(40))
     rows_matched: Mapped[int] = mapped_column(Integer, default=0)
     loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IntegritySignal(PKMixin, Base):
+    """Señal determinista de integridad (Autoridad ↔ Dinero, Fase 3 / ADR-0010).
+
+    Es idempotente por `(watched_entity_id, fingerprint)`: volver a correr el
+    motor actualiza montos y evidencia sin duplicar la señal ni pisar una
+    decisión humana (`PROMOTED_TO_CASE` / `DISMISSED`).
+    """
+
+    __tablename__ = "integrity_signal"
+    __table_args__ = (
+        UniqueConstraint("watched_entity_id", "fingerprint", name="uq_signal_entity_fingerprint"),
+        Index("ix_signal_entity_code_sev", "watched_entity_id", "signal_code", "severity"),
+    )
+
+    watched_entity_id: Mapped[str] = mapped_column(ForeignKey("watched_entity.id"), index=True)
+    signal_code: Mapped[e.SignalCode] = mapped_column(_enum(e.SignalCode, "signal_code"))
+    rule_version: Mapped[str] = mapped_column(String(80))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    severity: Mapped[e.SignalSeverity] = mapped_column(_enum(e.SignalSeverity, "signal_severity"))
+    status: Mapped[e.SignalStatus] = mapped_column(
+        _enum(e.SignalStatus, "signal_status"), default=e.SignalStatus.NEW, index=True
+    )
+    title: Mapped[str] = mapped_column(String(400))
+    summary: Mapped[str] = mapped_column(Text)
+    period_from: Mapped[date | None] = mapped_column(Date)
+    period_to: Mapped[date | None] = mapped_column(Date)
+    total_amount: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(10), default="PEN")
+    records_count: Mapped[int] = mapped_column(Integer, default=0)
+    contractor_ruc: Mapped[str | None] = mapped_column(String(32), index=True)
+    contractor_name: Mapped[str | None] = mapped_column(String(500))
+    official_snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("gobpe_official_snapshot.id"), index=True
+    )
+    official_name: Mapped[str | None] = mapped_column(String(400))
+    official_role: Mapped[str | None] = mapped_column(String(500))
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

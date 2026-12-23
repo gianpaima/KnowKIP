@@ -1146,6 +1146,128 @@ def contractor_cmd(
         )
 
 
+@app.command("detect-signals")
+def detect_signals_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    date_from: str | None = typer.Option(None, "--desde", help="Fecha inicial AAAA-MM-DD"),
+    date_to: str | None = typer.Option(None, "--hasta", help="Fecha final AAAA-MM-DD"),
+) -> None:
+    """Ejecuta el motor determinista de señales Autoridad ↔ Dinero (Fase 3)."""
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+    from kipu_knowledge.application.civic_signals import run_entity_signals
+
+    parsed_from = date.fromisoformat(date_from) if date_from else None
+    parsed_to = date.fromisoformat(date_to) if date_to else None
+    with session_scope() as session:
+        try:
+            summary = run_entity_signals(session, slug, date_from=parsed_from, date_to=parsed_to)
+        except CivicIngestError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"señales ({summary.entity_slug}): detectadas={summary.total_detected} "
+        f"nuevas={summary.created} actualizadas={summary.updated}",
+        fg=typer.colors.GREEN,
+    )
+    if summary.counts_by_severity:
+        sev_str = " ".join(f"{k}={v}" for k, v in sorted(summary.counts_by_severity.items()))
+        typer.echo(f"por_severidad: {sev_str}")
+    if summary.counts_by_code:
+        code_str = " ".join(f"{k}={v}" for k, v in sorted(summary.counts_by_code.items()))
+        typer.echo(f"por_regla: {code_str}")
+
+
+@app.command("signals")
+def signals_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    code: str | None = typer.Option(None, "--code", help="Filtrar por código de señal"),
+    severity: str | None = typer.Option(None, "--severity", help="HIGH | MEDIUM | LOW"),
+    status: str | None = typer.Option(
+        None, "--status", help="NEW | REVIEWING | PROMOTED_TO_CASE | DISMISSED"
+    ),
+    contractor_ruc: str | None = typer.Option(None, "--contractor-ruc", help="Filtrar por RUC"),
+    limit: int = typer.Option(25, "--limit", help="Máximo de señales a mostrar"),
+) -> None:
+    """Lista las señales de integridad detectadas para una entidad vigilada."""
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+    from kipu_knowledge.application.civic_signals import list_entity_signals
+
+    with session_scope() as session:
+        try:
+            rows = list_entity_signals(
+                session,
+                slug,
+                signal_code=code,
+                severity=severity,
+                status=status,
+                contractor_ruc=contractor_ruc,
+                limit=limit,
+            )
+        except (CivicIngestError, ValueError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    if not rows:
+        typer.echo("No hay señales que coincidan con el filtro.")
+        return
+    for row in rows:
+        amt = (
+            f"{row['currency']} {row['total_amount']:,.2f}"
+            if row["total_amount"] is not None
+            else "—"
+        )
+        typer.echo(
+            f"[{row['severity']}][{row['status']}] {row['id'][:10]} | {row['signal_code']} | "
+            f"{amt} ({row['records_count']} reg.) | {row['title']}"
+        )
+
+
+@app.command("signal-show")
+def signal_show_cmd(signal_id: str = typer.Argument(..., help="ID de la señal")) -> None:
+    """Muestra el detalle completo y la evidencia trazable de una señal."""
+    from kipu_knowledge.application.civic_signals import get_signal_detail
+
+    with session_scope() as session:
+        detail = get_signal_detail(session, signal_id)
+    if detail is None:
+        typer.secho(f"Señal no encontrada: {signal_id}", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+    typer.echo(f"ID: {detail['id']} | {detail['signal_code']} ({detail['rule_version']})")
+    typer.echo(f"Severidad: {detail['severity']} | Estado: {detail['status']}")
+    typer.echo(f"Título: {detail['title']}")
+    typer.echo(f"Resumen: {detail['summary']}")
+    records = detail.get("evidence", {}).get("records") or []
+    typer.echo(f"Evidencias ({len(records)}):")
+    for rec in records:
+        amt = (
+            f"{rec.get('currency', 'PEN')} {rec['amount']:,.2f}"
+            if rec.get("amount") is not None
+            else "—"
+        )
+        ref = rec.get("nomenclature") or rec.get("external_key")
+        typer.echo(
+            f"  - [{rec.get('issued_date') or 's/f'}] {ref} | "
+            f"{amt} | {rec.get('contractor_name') or '-'} | {rec.get('description', '')[:85]}"
+        )
+
+
+@app.command("signal-status")
+def signal_status_cmd(
+    signal_id: str = typer.Argument(..., help="ID de la señal"),
+    status: str = typer.Argument(..., help="NEW | REVIEWING | PROMOTED_TO_CASE | DISMISSED"),
+) -> None:
+    """Actualiza el estado de revisión humana de una señal."""
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+    from kipu_knowledge.application.civic_signals import update_signal_status
+
+    with session_scope() as session:
+        try:
+            updated = update_signal_status(session, signal_id, status)
+        except (CivicIngestError, ValueError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(f"señal {updated['id']} -> {updated['status']}", fg=typer.colors.GREEN)
+
+
 @app.command("serve")
 def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
     """Arranca la API + UI de revisión."""

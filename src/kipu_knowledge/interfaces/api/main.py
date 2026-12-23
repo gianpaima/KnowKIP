@@ -523,3 +523,45 @@ def get_contractor(
     if dossier is None:
         raise HTTPException(404, f"Contratista no encontrado: {ruc}")
     return dossier
+
+
+@app.get("/v1/entities/{slug}/signals")
+def get_entity_signals(
+    slug: str,
+    db: Session = Depends(get_db),
+    code: str | None = None,
+    severity: str | None = None,
+    status: str | None = None,
+    contractor_ruc: str | None = None,
+    limit: int = Query(50, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+    from kipu_knowledge.application.civic_signals import list_entity_signals
+
+    try:
+        items = list_entity_signals(
+            db,
+            slug,
+            signal_code=code,
+            severity=severity,
+            status=status,
+            contractor_ruc=contractor_ruc,
+            limit=limit,
+            offset=offset,
+        )
+    except CivicIngestError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, f"Filtro inválido: {exc}") from exc
+    return {"entity": slug, "items": items, "count": len(items)}
+
+
+@app.get("/v1/signals/{signal_id}")
+def get_signal(signal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_signals import get_signal_detail
+
+    detail = get_signal_detail(db, signal_id)
+    if detail is None:
+        raise HTTPException(404, f"Señal no encontrada: {signal_id}")
+    return detail

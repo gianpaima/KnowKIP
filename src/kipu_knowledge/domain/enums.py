@@ -341,6 +341,7 @@ class EntityKind(StrEnum):
     WEB_PERSON_MENTION = "web_person_mention"
     CONTRACTOR = "contractor"
     GOBPE_OFFICIAL_SNAPSHOT = "gobpe_official_snapshot"
+    INTEGRITY_SIGNAL = "integrity_signal"
 
 
 class ProcurementKind(StrEnum):
@@ -358,6 +359,29 @@ class ContractorKind(StrEnum):
     RUC_20 = "RUC_20"  # Persona jurídica
     FOREIGN = "FOREIGN"  # Contratista extranjero (p. ej. L0000000030)
     OTHER = "OTHER"
+
+
+class SignalCode(StrEnum):
+    """Tipos de señales deterministas de integridad (Autoridad ↔ Dinero, ADR-0010)."""
+
+    SPLITTING_8UIT = "SPLITTING_8UIT"
+    CONTRACTOR_CONCENTRATION = "CONTRACTOR_CONCENTRATION"
+    SINGLE_BIDDER_PROCESS = "SINGLE_BIDDER_PROCESS"
+    IDENTICAL_AMOUNT_CLUSTER = "IDENTICAL_AMOUNT_CLUSTER"
+    POST_APPOINTMENT_SURGE = "POST_APPOINTMENT_SURGE"
+
+
+class SignalSeverity(StrEnum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+
+
+class SignalStatus(StrEnum):
+    NEW = "NEW"
+    REVIEWING = "REVIEWING"
+    PROMOTED_TO_CASE = "PROMOTED_TO_CASE"
+    DISMISSED = "DISMISSED"
 
 
 class CrawlRunStatus(StrEnum):

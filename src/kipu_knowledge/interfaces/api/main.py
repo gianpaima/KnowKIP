@@ -565,3 +565,30 @@ def get_signal(signal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     if detail is None:
         raise HTTPException(404, f"Señal no encontrada: {signal_id}")
     return detail
+
+
+@app.get("/v1/cases")
+def get_cases(
+    db: Session = Depends(get_db),
+    status: str | None = None,
+    entity_slug: str | None = None,
+    limit: int = Query(50, le=200),
+) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_cases import list_cases
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+
+    try:
+        items = list_cases(db, status=status, entity_slug=entity_slug, limit=limit)
+    except (CivicIngestError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/cases/{case_id}")
+def get_case(case_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_cases import get_case_detail
+
+    detail = get_case_detail(db, case_id)
+    if detail is None:
+        raise HTTPException(404, f"Caso no encontrado: {case_id}")
+    return detail

@@ -342,6 +342,8 @@ class EntityKind(StrEnum):
     CONTRACTOR = "contractor"
     GOBPE_OFFICIAL_SNAPSHOT = "gobpe_official_snapshot"
     INTEGRITY_SIGNAL = "integrity_signal"
+    INVESTIGATION_CASE = "investigation_case"
+    CASE_FILING = "case_filing"
 
 
 class ProcurementKind(StrEnum):
@@ -382,6 +384,42 @@ class SignalStatus(StrEnum):
     REVIEWING = "REVIEWING"
     PROMOTED_TO_CASE = "PROMOTED_TO_CASE"
     DISMISSED = "DISMISSED"
+
+
+class CaseStatus(StrEnum):
+    DRAFT = "DRAFT"
+    INVESTIGATING = "INVESTIGATING"
+    READY_TO_FILE = "READY_TO_FILE"
+    FILED = "FILED"
+    CLOSED = "CLOSED"
+    ARCHIVED = "ARCHIVED"
+
+
+class CaseEvidenceKind(StrEnum):
+    SIGNAL = "SIGNAL"
+    PROCUREMENT = "PROCUREMENT"
+    OFFICIAL = "OFFICIAL"
+    NORM = "NORM"
+    FILE_ATTACHMENT = "FILE_ATTACHMENT"
+    NOTE = "NOTE"
+
+
+class FilingChannel(StrEnum):
+    SAIP_TRANSPARENCIA = "SAIP_TRANSPARENCIA"
+    CONTRALORIA_SINAD = "CONTRALORIA_SINAD"
+    PCM_DENUNCIAS = "PCM_DENUNCIAS"
+    OCI_ENTIDAD = "OCI_ENTIDAD"
+    FISCALIA = "FISCALIA"
+    OTRO = "OTRO"
+
+
+class FilingStatus(StrEnum):
+    DRAFT = "DRAFT"
+    FILED = "FILED"
+    IN_REVIEW = "IN_REVIEW"
+    ANSWERED = "ANSWERED"
+    APPEALED = "APPEALED"
+    CLOSED = "CLOSED"
 
 
 class CrawlRunStatus(StrEnum):

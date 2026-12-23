@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Casos y denuncias{% endblock %}
+{% block content %}
+<header class="page-head">
+  <h1>Casos y seguimiento</h1>
+</header>
+
+<section class="card">
+  <h2>Nuevo caso</h2>
+  <form method="post" action="/review/cases" class="stack--tight">
+    <div class="cluster">
+      <div>
+        <label for="new-case-title" class="small muted">Título</label>
+        <input id="new-case-title" name="title" type="text" required placeholder="p. ej. Posible fraccionamiento en locaciones TI">
+      </div>
+      <div>
+        <label for="new-case-entity" class="small muted">Entidad</label>
+        <select id="new-case-entity" name="entity_slug">
+          <option value="">Sin entidad fija</option>
+          {% for ent in entities %}
+          <option value="{{ ent.slug }}">{{ ent.slug }} ({{ ent.ruc }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="new-case-priority" class="small muted">Prioridad</label>
+        <select id="new-case-priority" name="priority">
+          <option value="HIGH">HIGH</option>
+          <option value="MEDIUM" selected>MEDIUM</option>
+          <option value="LOW">LOW</option>
+        </select>
+      </div>
+    </div>
+    <div>
+      <label for="new-case-hyp" class="small muted">Hipótesis inicial</label>
+      <textarea id="new-case-hyp" name="hypothesis" rows="2" placeholder="Hechos observables a verificar con evidencia pública"></textarea>
+    </div>
+    <div>
+      <button type="submit" class="btn">Crear caso</button>
+    </div>
+  </form>
+</section>
+
+{% if not cases %}
+<div class="mt-4">
+  {% call ui.empty("Aún no hay casos abiertos.") %}
+    <p>Crea uno arriba o promueve una señal desde <a href="/review/signals">Señales</a>.</p>
+  {% endcall %}
+</div>
+{% else %}
+<div class="table-wrap mt-4">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">Código</th>
+        <th scope="col">Prioridad</th>
+        <th scope="col">Estado</th>
+        <th scope="col">Caso</th>
+        <th scope="col">Entidad</th>
+        <th scope="col" class="num">Evidencias</th>
+        <th scope="col" class="num">Trámites</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in cases %}
+      <tr>
+        <td class="nowrap"><a class="chip" href="/review/cases/{{ c.id }}">{{ c.code }}</a></td>
+        <td class="nowrap">
+          <span class="badge {% if c.priority == 'HIGH' %}badge--danger{% elif c.priority == 'MEDIUM' %}badge--pending{% else %}badge--info{% endif %}">{{ c.priority }}</span>
+        </td>
+        <td class="nowrap"><span class="tag">{{ c.status }}</span></td>
+        <td><a href="/review/cases/{{ c.id }}"><strong>{{ c.title }}</strong></a></td>
+        <td class="nowrap">{{ c.entity_slug or '—' }}</td>
+        <td class="num">{{ c.evidence_count }}</td>
+        <td class="num">
+          {{ c.filings_count }}
+          {% if c.overdue_filings %}
+          <span class="badge badge--danger">{{ c.overdue_filings }} venc.</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}{{ c.code }} · {{ c.title }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="Ruta">
+  <ol>
+    <li><a href="/review/cases">Casos</a></li>
+    <li>{{ c.code }}</li>
+  </ol>
+</nav>
+
+<header class="page-head">
+  <div class="cluster">
+    <span class="chip">{{ c.code }}</span>
+    <span class="badge {% if c.priority == 'HIGH' %}badge--danger{% elif c.priority == 'MEDIUM' %}badge--pending{% else %}badge--info{% endif %}">{{ c.priority }}</span>
+    <span class="tag">{{ c.status }}</span>
+    {% if c.entity_slug %}<span class="tag">{{ c.entity_slug }} ({{ c.entity_ruc }})</span>{% endif %}
+  </div>
+  <h1>{{ c.title }}</h1>
+  <div class="page-head__actions">
+    <a class="btn" href="/review/cases/{{ c.id }}/context.md">Exportar contexto IA (.md)</a>
+    <a class="btn" href="/review/cases/{{ c.id }}/package.zip">Descargar paquete probatorio (.zip)</a>
+    <form method="post" action="/review/cases/{{ c.id }}/export-drive">
+      <button type="submit" class="btn">Guardar paquete en Drive</button>
+    </form>
+  </div>
+</header>
+
+{% if message %}
+{% call ui.alert("ok") %}<p>{{ message }}</p>{% endcall %}
+{% endif %}
+
+<section class="card">
+  <h2>Expediente</h2>
+  <form method="post" action="/review/cases/{{ c.id }}/update" class="stack--tight">
+    <div class="cluster">
+      <div>
+        <label for="case-status" class="small muted">Estado</label>
+        <select id="case-status" name="status">
+          {% for st in case_statuses %}
+          <option value="{{ st }}"{% if st == c.status %} selected{% endif %}>{{ st }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="case-prio" class="small muted">Prioridad</label>
+        <select id="case-prio" name="priority">
+          {% for pr in priorities %}
+          <option value="{{ pr }}"{% if pr == c.priority %} selected{% endif %}>{{ pr }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div>
+      <label for="case-hyp" class="small muted">Hipótesis</label>
+      <textarea id="case-hyp" name="hypothesis" rows="3">{{ c.hypothesis }}</textarea>
+    </div>
+    <div>
+      <label for="case-notes" class="small muted">Notas de trabajo</label>
+      <textarea id="case-notes" name="notes" rows="2">{{ c.notes or '' }}</textarea>
+    </div>
+    <div>
+      <button type="submit" class="btn">Guardar cambios</button>
+    </div>
+  </form>
+</section>
+
+<section class="stack mt-5">
+  <h2>Cronología de evidencias ({{ c.evidence | length }})</h2>
+  {% if c.evidence %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Fecha</th>
+          <th scope="col">Tipo</th>
+          <th scope="col">Evidencia</th>
+          <th scope="col" class="num">Monto</th>
+          <th scope="col">SHA-256 / Fuente</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in c.evidence %}
+        <tr>
+          <td class="nowrap">{{ ev.event_date or '—' }}</td>
+          <td class="nowrap"><span class="chip">{{ ev.kind }}</span></td>
+          <td>
+            {% if ev.signal_id %}<a href="/review/signals/{{ ev.signal_id }}"><strong>{{ ev.title }}</strong></a>
+            {% else %}<strong>{{ ev.title }}</strong>{% endif %}
+            {% if ev.summary %}<div class="small muted">{{ ev.summary }}</div>{% endif %}
+          </td>
+          <td class="num">{% if ev.amount is not none %}{{ ev.currency or 'PEN' }} {{ "{:,.2f}".format(ev.amount) }}{% else %}—{% endif %}</td>
+          <td class="small">
+            {% if ev.file_sha256 %}<span class="chip" title="{{ ev.file_sha256 }}">{{ ev.file_name }} · {{ ev.file_sha256[:12] }}</span>{% endif %}
+            {% if ev.artifact_sha256 %}<span class="chip" title="{{ ev.artifact_sha256 }}">CAS {{ ev.artifact_sha256[:12] }}</span>{% endif %}
+            {% if ev.source_url %}<div><a href="{{ ev.source_url }}" target="_blank" rel="noopener">Enlace oficial</a></div>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h3>Adjuntar PDF / cargo al CAS o nota probatoria</h3>
+    <form method="post" action="/review/cases/{{ c.id }}/evidence" enctype="multipart/form-data" class="stack--tight">
+      <div class="cluster">
+        <div>
+          <label for="ev-title" class="small muted">Título</label>
+          <input id="ev-title" name="title" type="text" required placeholder="p. ej. Cargo de SAIP 001 o TDR descargado">
+        </div>
+        <div>
+          <label for="ev-date" class="small muted">Fecha del hecho</label>
+          <input id="ev-date" name="event_date" type="date">
+        </div>
+        <div>
+          <label for="ev-file" class="small muted">Archivo (PDF/imagen, opcional)</label>
+          <input id="ev-file" name="file" type="file">
+        </div>
+      </div>
+      <div>
+        <label for="ev-url" class="small muted">URL oficial (opcional)</label>
+        <input id="ev-url" name="source_url" type="url" placeholder="https://...">
+      </div>
+      <div>
+        <label for="ev-summary" class="small muted">Resumen verificable</label>
+        <textarea id="ev-summary" name="summary" rows="2"></textarea>
+      </div>
+      <div>
+        <button type="submit" class="btn">Agregar evidencia</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="stack mt-5">
+  <h2>Seguimiento de SAIP y denuncias ({{ c.filings | length }})</h2>
+  {% if c.filings %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Canal</th>
+          <th scope="col">Receptor</th>
+          <th scope="col">Código</th>
+          <th scope="col">Presentación</th>
+          <th scope="col">Vencimiento</th>
+          <th scope="col">Estado</th>
+          <th scope="col">Actualizar</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in c.filings %}
+        <tr>
+          <td class="nowrap"><span class="chip">{{ f.channel }}</span></td>
+          <td>
+            <strong>{{ f.recipient_entity }}</strong>
+            <div class="small muted">{{ f.subject }}</div>
+            {% if f.response_summary %}<div class="small">Respuesta: {{ f.response_summary }}</div>{% endif %}
+          </td>
+          <td class="nowrap"><span class="chip">{{ f.tracking_code or '—' }}</span></td>
+          <td class="nowrap">{{ f.filed_date or '—' }}</td>
+          <td class="nowrap">
+            {{ f.due_date or '—' }}
+            {% if f.days_remaining is not none %}
+              {% if f.is_overdue %}
+              <div><span class="badge badge--danger">Vencido {{ f.days_remaining | abs }}d háb.</span></div>
+              {% else %}
+              <div><span class="badge badge--info">{{ f.days_remaining }}d háb.</span></div>
+              {% endif %}
+            {% endif %}
+          </td>
+          <td class="nowrap"><span class="tag">{{ f.status }}</span></td>
+          <td>
+            <form method="post" action="/review/filings/{{ f.id }}/update" class="stack--tight">
+              <input type="hidden" name="case_id" value="{{ c.id }}">
+              <label for="fst-{{ f.id }}" class="visually-hidden">Estado del trámite</label>
+              <select id="fst-{{ f.id }}" name="status">
+                {% for st in filing_statuses %}
+                <option value="{{ st }}"{% if st == f.status %} selected{% endif %}>{{ st }}</option>
+                {% endfor %}
+              </select>
+              <label for="fcode-{{ f.id }}" class="visually-hidden">Código de expediente</label>
+              <input id="fcode-{{ f.id }}" name="tracking_code" type="text" value="{{ f.tracking_code or '' }}" placeholder="Código">
+              <label for="fresp-{{ f.id }}" class="visually-hidden">Resumen de respuesta</label>
+              <input id="fresp-{{ f.id }}" name="response_summary" type="text" value="{{ f.response_summary or '' }}" placeholder="Resumen respuesta">
+              <button type="submit" class="btn">Guardar</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h3>Registrar SAIP o denuncia</h3>
+    <form method="post" action="/review/cases/{{ c.id }}/filings" class="stack--tight">
+      <div class="cluster">
+        <div>
+          <label for="fil-channel" class="small muted">Canal</label>
+          <select id="fil-channel" name="channel">
+            {% for ch in filing_channels %}
+            <option value="{{ ch }}">{{ ch }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="fil-recipient" class="small muted">Entidad receptora</label>
+          <input id="fil-recipient" name="recipient_entity" type="text" required placeholder="p. ej. Contraloría / SERFOR Transparencia">
+        </div>
+        <div>
+          <label for="fil-code" class="small muted">Código expediente / SINAD</label>
+          <input id="fil-code" name="tracking_code" type="text" placeholder="Opcional">
+        </div>
+        <div>
+          <label for="fil-date" class="small muted">Fecha presentación</label>
+          <input id="fil-date" name="filed_date" type="date">
+        </div>
+        <div>
+          <label for="fil-days" class="small muted">Plazo (días hábiles)</label>
+          <input id="fil-days" name="legal_deadline_days" type="number" min="1" max="180" placeholder="10 SAIP / 30 Den.">
+        </div>
+      </div>
+      <div>
+        <label for="fil-subject" class="small muted">Asunto</label>
+        <input id="fil-subject" name="subject" type="text" required placeholder="Pedido exacto o hecho denunciado">
+      </div>
+      <div>
+        <button type="submit" class="btn">Registrar trámite</button>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

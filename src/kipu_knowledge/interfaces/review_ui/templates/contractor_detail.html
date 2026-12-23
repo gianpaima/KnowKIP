@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ d.name_canonical }} · {{ d.ruc }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="Ruta">
+  <ol>
+    <li><a href="/review/persons">Personas y contratistas</a></li>
+    <li>{{ d.ruc }}</li>
+  </ol>
+</nav>
+
+<header class="page-head">
+  <div class="cluster">
+    <span class="chip">{{ d.ruc }}</span>
+    <span class="tag">{{ d.kind }}</span>
+  </div>
+  <h1>{{ d.name_canonical }}</h1>
+</header>
+
+<section class="stack">
+  <h2>Totales por entidad (excluye anuladas)</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">RUC Entidad</th>
+          <th scope="col">Entidad</th>
+          <th scope="col" class="num">Registros</th>
+          <th scope="col" class="num">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in d.totals_by_entity %}
+        <tr>
+          <td class="nowrap"><span class="chip">{{ t.entity_ruc }}</span></td>
+          <td>{{ t.entity_name }}</td>
+          <td class="num">{{ t.records_count }}</td>
+          <td class="num"><strong>{{ t.currency }} {{ "{:,.2f}".format(t.total_amount) }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if signals %}
+<section class="stack mt-5">
+  <h2>Señales asociadas ({{ signals | length }})</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Severidad</th>
+          <th scope="col">Regla</th>
+          <th scope="col">Título</th>
+          <th scope="col" class="num">Monto</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for sig in signals %}
+        <tr>
+          <td class="nowrap"><span class="badge {% if sig.severity == 'HIGH' %}badge--danger{% else %}badge--pending{% endif %}">{{ sig.severity }}</span></td>
+          <td class="nowrap"><span class="chip">{{ sig.signal_code }}</span></td>
+          <td><a href="/review/signals/{{ sig.id }}">{{ sig.title }}</a></td>
+          <td class="num">{% if sig.total_amount is not none %}{{ sig.currency }} {{ "{:,.2f}".format(sig.total_amount) }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="stack mt-5">
+  <h2>Contrataciones recientes ({{ d.records | length }})</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Fecha</th>
+          <th scope="col">Fuente</th>
+          <th scope="col">Entidad</th>
+          <th scope="col">Orden / Proceso</th>
+          <th scope="col">Estado</th>
+          <th scope="col" class="num">Monto</th>
+          <th scope="col">Descripción</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in d.records %}
+        <tr>
+          <td class="nowrap">{{ r.issued_date or '—' }}</td>
+          <td class="nowrap"><span class="chip">{{ r.source_kind }}</span></td>
+          <td class="small">{{ r.entity_name }}</td>
+          <td class="nowrap">
+            {% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.nomenclature or r.external_key }}</a>
+            {% else %}{{ r.nomenclature or r.external_key }}{% endif %}
+          </td>
+          <td class="nowrap"><span class="tag">{{ r.status or '—' }}</span></td>
+          <td class="num">{% if r.amount is not none %}{{ r.currency }} {{ "{:,.2f}".format(r.amount) }}{% else %}—{% endif %}</td>
+          <td class="small">{{ r.description }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

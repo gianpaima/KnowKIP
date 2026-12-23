@@ -1268,6 +1268,135 @@ def signal_status_cmd(
     typer.secho(f"señal {updated['id']} -> {updated['status']}", fg=typer.colors.GREEN)
 
 
+@app.command("case-create")
+def case_create_cmd(
+    title: str = typer.Argument(..., help="Título del expediente de investigación"),
+    entity: str | None = typer.Option(None, "--entity", help="Slug de entidad vigilada"),
+    priority: str = typer.Option("MEDIUM", "--priority", help="HIGH | MEDIUM | LOW"),
+    hypothesis: str = typer.Option("", "--hypothesis", help="Hipótesis inicial"),
+) -> None:
+    """Crea un expediente de investigación (Fase 4 / ADR-0010)."""
+    from kipu_knowledge.application.civic_cases import create_case
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+
+    with session_scope() as session:
+        try:
+            case = create_case(
+                session,
+                title=title,
+                entity_slug=entity,
+                priority=priority,
+                hypothesis=hypothesis,
+            )
+        except (CivicIngestError, ValueError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+        typer.secho(f"caso creado: {case.code} ({case.id}) — {case.title}", fg=typer.colors.GREEN)
+
+
+@app.command("case-list")
+def case_list_cmd() -> None:
+    """Lista los expedientes de investigación y sus trámites."""
+    from kipu_knowledge.application.civic_cases import list_cases
+
+    with session_scope() as session:
+        rows = list_cases(session)
+    if not rows:
+        typer.echo("No hay casos registrados. Usa `kipu case-create`.")
+        return
+    for row in rows:
+        overdue = f" VENCIDOS={row['overdue_filings']}" if row["overdue_filings"] else ""
+        typer.echo(
+            f"{row['code']} [{row['priority']}][{row['status']}] | {row['title']} | "
+            f"evidencias={row['evidence_count']} trámites={row['filings_count']}{overdue}"
+        )
+
+
+@app.command("case-add-signal")
+def case_add_signal_cmd(
+    case_ref: str = typer.Argument(..., help="Código (CASO-2026-001) o ID del caso"),
+    signal_id: str = typer.Argument(..., help="ID de la señal"),
+) -> None:
+    """Vincula una señal a un caso y la promueve a `PROMOTED_TO_CASE`."""
+    from kipu_knowledge.application.civic_cases import attach_signal_to_case
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+
+    with session_scope() as session:
+        try:
+            item, created = attach_signal_to_case(session, case_ref, signal_id)
+        except CivicIngestError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+        label = "vinculada" if created else "ya estaba vinculada"
+        typer.secho(f"señal {label}: {item.title}", fg=typer.colors.GREEN)
+
+
+@app.command("case-add-filing")
+def case_add_filing_cmd(
+    case_ref: str = typer.Argument(..., help="Código o ID del caso"),
+    channel: str = typer.Option(
+        ...,
+        "--channel",
+        help="SAIP_TRANSPARENCIA | CONTRALORIA_SINAD | PCM_DENUNCIAS | OCI_ENTIDAD | FISCALIA",
+    ),
+    recipient: str = typer.Option(..., "--recipient", help="Entidad receptora"),
+    subject: str = typer.Option(..., "--subject", help="Asunto del trámite"),
+    tracking_code: str | None = typer.Option(None, "--code", help="Código expediente / SINAD"),
+    filed_date: str | None = typer.Option(None, "--filed-date", help="Fecha AAAA-MM-DD"),
+    deadline_days: int | None = typer.Option(None, "--days", help="Plazo en días hábiles"),
+) -> None:
+    """Registra una SAIP o denuncia en un caso y calcula su vencimiento legal."""
+    from kipu_knowledge.application.civic_cases import register_filing
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+
+    parsed_dt = date.fromisoformat(filed_date) if filed_date else None
+    with session_scope() as session:
+        try:
+            filing = register_filing(
+                session,
+                case_ref,
+                channel=channel,
+                recipient_entity=recipient,
+                subject=subject,
+                tracking_code=tracking_code,
+                filed_date=parsed_dt,
+                legal_deadline_days=deadline_days,
+            )
+        except (CivicIngestError, ValueError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+        typer.secho(
+            f"trámite registrado: {filing.channel} -> {filing.recipient_entity} "
+            f"(vence={filing.due_date or 's/f'})",
+            fg=typer.colors.GREEN,
+        )
+
+
+@app.command("case-export")
+def case_export_cmd(
+    case_ref: str = typer.Argument(..., help="Código (CASO-2026-001) o ID del caso"),
+    out: Path | None = typer.Option(
+        None, "--out", help="Directorio destino (por defecto CASES_DIR)"
+    ),
+) -> None:
+    """Exporta el contexto IA (.md), manifiesto SHA-256 y paquete probatorio (.zip)."""
+    from kipu_knowledge.application.civic_cases import export_case_package_to_dir
+    from kipu_knowledge.application.civic_ingest import CivicIngestError
+    from kipu_knowledge.config import get_settings
+
+    target_dir = out or get_settings().cases_dir
+    with session_scope() as session:
+        try:
+            exported = export_case_package_to_dir(session, build_store(), case_ref, target_dir)
+        except CivicIngestError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(f"paquete exportado: {exported.directory}", fg=typer.colors.GREEN)
+    typer.echo(f"contexto_ia={exported.markdown_path}")
+    typer.echo(f"paquete_zip={exported.zip_path} (anexos={exported.attachments_included})")
+    typer.echo(f"manifiesto={exported.manifest_path}")
+
+
 @app.command("serve")
 def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
     """Arranca la API + UI de revisión."""

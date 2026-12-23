@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Señal {{ s.id[:8] }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="Ruta">
+  <ol>
+    <li><a href="/review/signals">Señales</a></li>
+    <li>{{ s.signal_code }}</li>
+  </ol>
+</nav>
+
+<header class="page-head">
+  <div class="cluster">
+    <span class="badge {% if s.severity == 'HIGH' %}badge--danger{% elif s.severity == 'MEDIUM' %}badge--pending{% else %}badge--info{% endif %}">{{ s.severity }}</span>
+    <span class="tag">{{ s.status }}</span>
+    <span class="chip">{{ s.rule_version }}</span>
+  </div>
+  <h1>{{ s.title }}</h1>
+</header>
+
+<section class="card">
+  <p>{{ s.summary }}</p>
+  <dl class="facts">
+    <dt>Monto acumulado</dt>
+    <dd>{% if s.total_amount is not none %}<strong>{{ s.currency }} {{ "{:,.2f}".format(s.total_amount) }}</strong>{% else %}—{% endif %}</dd>
+    <dt>Registros</dt>
+    <dd>{{ s.records_count }}</dd>
+    <dt>Periodo</dt>
+    <dd>{{ s.period_from or '—' }} → {{ s.period_to or '—' }}</dd>
+    {% if s.contractor_ruc %}
+    <dt>Contratista</dt>
+    <dd><a href="/review/contractors/{{ s.contractor_ruc }}">{{ s.contractor_name }} ({{ s.contractor_ruc }})</a></dd>
+    {% endif %}
+    {% if s.official_name %}
+    <dt>Funcionario</dt>
+    <dd>{{ s.official_name }} — {{ s.official_role }}</dd>
+    {% endif %}
+  </dl>
+</section>
+
+<div class="split mt-4">
+  <section class="card">
+    <h2>Promover a caso</h2>
+    <form method="post" action="/review/signals/{{ s.id }}/promote" class="stack--tight">
+      <div>
+        <label for="case-existing" class="small muted">Vincular a caso existente (opcional)</label>
+        <select id="case-existing" name="case_id">
+          <option value="">Crear caso nuevo con esta señal</option>
+          {% for c in cases %}
+          <option value="{{ c.id }}">{{ c.code }} — {{ c.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="case-new-title" class="small muted">Título (si creas caso nuevo)</label>
+        <input id="case-new-title" name="title" type="text" value="{{ s.title }}">
+      </div>
+      <button type="submit" class="btn">Promover al expediente</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Estado de revisión</h2>
+    <form method="post" action="/review/signals/{{ s.id }}/status" class="stack--tight">
+      <div>
+        <label for="sig-new-status" class="small muted">Estado</label>
+        <select id="sig-new-status" name="status">
+          {% for st in statuses %}
+          <option value="{{ st }}"{% if st == s.status %} selected{% endif %}>{{ st }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn">Guardar estado</button>
+    </form>
+  </section>
+</div>
+
+<section class="stack mt-5">
+  <h2>Registros fuente ({{ records | length }})</h2>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Fecha</th>
+          <th scope="col">Fuente</th>
+          <th scope="col">Nomenclatura / Orden</th>
+          <th scope="col">Contratista</th>
+          <th scope="col" class="num">Monto</th>
+          <th scope="col">Descripción</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in records %}
+        <tr>
+          <td class="nowrap">{{ r.issued_date or '—' }}</td>
+          <td class="nowrap"><span class="chip">{{ r.source_kind }}</span></td>
+          <td class="nowrap">
+            {% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.nomenclature or r.external_key }}</a>
+            {% else %}{{ r.nomenclature or r.external_key }}{% endif %}
+          </td>
+          <td>
+            {% if r.contractor_ruc %}<a href="/review/contractors/{{ r.contractor_ruc }}">{{ r.contractor_name or r.contractor_ruc }}</a>
+            {% else %}{{ r.contractor_name or '—' }}{% endif %}
+          </td>
+          <td class="num">{% if r.amount is not none %}{{ r.currency }} {{ "{:,.2f}".format(r.amount) }}{% else %}—{% endif %}</td>
+          <td class="small">{{ r.description }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

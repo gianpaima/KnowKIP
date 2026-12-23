@@ -52,6 +52,9 @@ EXPECTED_TABLES = {
     "procurement_record",
     "conosce_loaded_period",
     "integrity_signal",
+    "investigation_case",
+    "case_evidence_item",
+    "case_filing",
 }
 
 

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}Señales{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="card__head">
+    <h1>Señales Autoridad ↔ Dinero</h1>
+    {% if selected_entity %}
+    <form method="post" action="/review/signals/run">
+      <input type="hidden" name="entity" value="{{ selected_entity }}">
+      <button type="submit" class="btn">Recalcular señales</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+
+{% if message %}
+{% call ui.alert("ok") %}<p>{{ message }}</p>{% endcall %}
+{% endif %}
+
+<section class="card">
+  <form method="get" action="/review/signals" class="cluster">
+    <div>
+      <label for="sig-entity" class="small muted">Entidad</label>
+      <select id="sig-entity" name="entity">
+        {% for ent in entities %}
+        <option value="{{ ent.slug }}"{% if ent.slug == selected_entity %} selected{% endif %}>{{ ent.slug }} ({{ ent.ruc }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="sig-code" class="small muted">Regla</label>
+      <select id="sig-code" name="code">
+        <option value="">Todas</option>
+        {% for c in signal_codes %}
+        <option value="{{ c }}"{% if c == code %} selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="sig-sev" class="small muted">Severidad</label>
+      <select id="sig-sev" name="severity">
+        <option value="">Todas</option>
+        {% for s in severities %}
+        <option value="{{ s }}"{% if s == severity %} selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="sig-status" class="small muted">Estado</label>
+      <select id="sig-status" name="status">
+        <option value="">Todos</option>
+        {% for st in statuses %}
+        <option value="{{ st }}"{% if st == status %} selected{% endif %}>{{ st }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="sig-ruc" class="small muted">RUC contratista</label>
+      <input id="sig-ruc" name="contractor_ruc" type="search" value="{{ contractor_ruc }}" placeholder="11 dígitos">
+    </div>
+    <button type="submit" class="btn">Filtrar</button>
+  </form>
+</section>
+
+{% if not entities %}
+{% call ui.empty("No hay entidades vigiladas registradas.") %}
+  <p>Registra una entidad con <code>kipu entity-add</code> para analizar sus datos.</p>
+{% endcall %}
+{% elif not signals %}
+{% call ui.empty("No hay señales para este filtro.") %}
+  <p>Ajusta los filtros o pulsa «Recalcular señales».</p>
+{% endcall %}
+{% else %}
+<div class="table-wrap mt-4">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">Severidad</th>
+        <th scope="col">Estado</th>
+        <th scope="col">Regla</th>
+        <th scope="col">Indicio</th>
+        <th scope="col" class="num">Monto</th>
+        <th scope="col" class="num">Reg.</th>
+        <th scope="col">Periodo</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for sig in signals %}
+      <tr>
+        <td class="nowrap">
+          <span class="badge {% if sig.severity == 'HIGH' %}badge--danger{% elif sig.severity == 'MEDIUM' %}badge--pending{% else %}badge--info{% endif %}">{{ sig.severity }}</span>
+        </td>
+        <td class="nowrap"><span class="tag">{{ sig.status }}</span></td>
+        <td class="nowrap"><span class="chip">{{ sig.signal_code }}</span></td>
+        <td>
+          <a href="/review/signals/{{ sig.id }}"><strong>{{ sig.title }}</strong></a>
+          {% if sig.contractor_ruc %}
+          <div class="small muted">RUC <a href="/review/contractors/{{ sig.contractor_ruc }}">{{ sig.contractor_ruc }}</a></div>
+          {% endif %}
+        </td>
+        <td class="num">{% if sig.total_amount is not none %}{{ sig.currency }} {{ "{:,.2f}".format(sig.total_amount) }}{% else %}—{% endif %}</td>
+        <td class="num">{{ sig.records_count }}</td>
+        <td class="nowrap small">{{ sig.period_from or '—' }}{% if sig.period_to and sig.period_to != sig.period_from %} → {{ sig.period_to }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

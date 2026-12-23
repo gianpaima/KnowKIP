@@ -567,14 +567,25 @@ def decision_history(
 
 @router.get("/persons", response_class=HTMLResponse)
 def person_search(request: Request, db: Session = Depends(get_db), q: str = "") -> HTMLResponse:
-    """Busca por nombre y devuelve fichas candidatas, en plural.
+    """Busca por nombre o RUC en El Peruano, directorio gob.pe y contratistas SEACE.
 
-    Que un resultado aparezca no afirma que sea la persona buscada; que
-    aparezcan dos no afirma que sean distintas. Buscar es recuperar.
+    Que un resultado aparezca no afirma que sea la misma persona entre fuentes;
+    cada fuente se presenta separada (Regla 1).
     """
+    from kipu_knowledge.application.civic_cases import search_civic_actors
+
     hits = search_persons(db, q) if q.strip() else []
+    civic = search_civic_actors(db, q) if q.strip() else {"officials": [], "contractors": []}
     template = "partials/person_results.html" if is_htmx(request) else "persons.html"
-    return render(template, request=request, nav="persons", query=q, hits=hits)
+    return render(
+        template,
+        request=request,
+        nav="persons",
+        query=q,
+        hits=hits,
+        officials=civic["officials"],
+        contractors=civic["contractors"],
+    )
 
 
 @router.get("/persons/{person_id}", response_class=HTMLResponse)

@@ -1,41 +1,111 @@
 {% import "_macros.html" as ui %}
 <section id="person-results" class="stack mt-5" aria-live="polite" aria-label="Resultados de la búsqueda">
 {% if query %}
-  {% if not hits %}
+  {% set has_officials = officials | default([]) | length > 0 %}
+  {% set has_contractors = contractors | default([]) | length > 0 %}
+  {% if not hits and not has_officials and not has_contractors %}
   {% call ui.empty("Ninguna ficha responde a «" ~ query ~ "».") %}
-    <p>Eso significa que ningún documento <em>ya ingerido</em> nombra así a nadie. No significa que
-    la persona no exista ni que no haya actos sobre ella: este sistema solo conoce lo que ha capturado.</p>
+    <p>Ningún documento de El Peruano, directorio gob.pe ni registro de contrataciones SEACE/CONOSCE
+    ingerido coincide con esta búsqueda.</p>
   {% endcall %}
   {% else %}
-  <div class="stack--tight">
-    <h2>{{ hits | length }} {{ hits | length | plural("ficha candidata", "fichas candidatas") }}</h2>
-    <p class="muted small">Cada resultado es una ficha distinta. Que dos aparezcan juntas no afirma
-    que sean la misma persona; el sistema nunca vincula dos menciones por el solo hecho de que el
-    nombre coincida.</p>
-  </div>
-
-  {% for hit in hits %}
-  <article class="card">
-    <div class="card__head">
-      <h3><a href="/review/persons/{{ hit.person_id }}">{{ hit.preferred_name }}</a></h3>
-      {% if hit.status != 'ACTIVE' %}<span class="tag">{{ hit.status }}</span>{% endif %}
+    {% if hits %}
+    <div class="stack--tight">
+      <h2>El Peruano · {{ hits | length }} {{ hits | length | plural("ficha candidata", "fichas candidatas") }}</h2>
+      <p class="muted small">Cada resultado es una ficha distinta; el sistema nunca vincula dos menciones solo por el nombre.</p>
     </div>
-    <p class="muted small">
-      {{ hit.documents }} {{ hit.documents | plural("documento") }} ·
-      {{ hit.appointments }} {{ hit.appointments | plural("período") }} en cargos que un acto le atribuye
-    </p>
-    {% if hit.persons_sharing_spelling > 1 %}
-    {% call ui.alert("warn") %}
-    <p>La grafía «{{ hit.matched_aliases | join('», «') }}» responde a {{ hit.persons_sharing_spelling }}
-    fichas distintas. El sistema no ha decidido si son la misma persona: decidirlo exige una señal
-    independiente del nombre.</p>
-    {% endcall %}
+    {% for hit in hits %}
+    <article class="card">
+      <div class="card__head">
+        <h3><a href="/review/persons/{{ hit.person_id }}">{{ hit.preferred_name }}</a></h3>
+        {% if hit.status != 'ACTIVE' %}<span class="tag">{{ hit.status }}</span>{% endif %}
+      </div>
+      <p class="muted small">
+        {{ hit.documents }} {{ hit.documents | plural("documento") }} ·
+        {{ hit.appointments }} {{ hit.appointments | plural("período") }} en cargos que un acto le atribuye
+      </p>
+      {% if hit.persons_sharing_spelling > 1 %}
+      {% call ui.alert("warn") %}
+      <p>La grafía «{{ hit.matched_aliases | join('», «') }}» responde a {{ hit.persons_sharing_spelling }}
+      fichas distintas. El sistema no ha decidido si son la misma persona: decidirlo exige una señal
+      independiente del nombre.</p>
+      {% endcall %}
+      {% endif %}
+      <p class="muted small">Grafías: {{ hit.aliases | join(' · ') }}</p>
+    </article>
+    {% endfor %}
     {% endif %}
-    <p class="muted small">Grafías: {{ hit.aliases | join(' · ') }}</p>
-  </article>
-  {% endfor %}
+
+    {% if has_officials %}
+    <div class="stack--tight">
+      <h2>Directorio gob.pe · {{ officials | length }} {{ officials | length | plural("funcionario", "funcionarios") }}</h2>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Nombre</th>
+            <th scope="col">Cargo</th>
+            <th scope="col">Entidad</th>
+            <th scope="col">Inicio</th>
+            <th scope="col">Resolución</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for off in officials %}
+          <tr>
+            <td>
+              <strong>{{ off.full_name }}</strong>
+              {% if off.person_id %}<div><a class="small" href="/review/persons/{{ off.person_id }}">Ver ficha El Peruano</a></div>{% endif %}
+            </td>
+            <td>{{ off.role_title or '—' }}</td>
+            <td class="nowrap">{{ off.entity_slug or '—' }}</td>
+            <td class="nowrap">{{ off.started_at or '—' }}</td>
+            <td>{{ off.resolution_raw or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% if has_contractors %}
+    <div class="stack--tight">
+      <h2>SEACE / CONOSCE · {{ contractors | length }} {{ contractors | length | plural("contratista", "contratistas") }}</h2>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">RUC</th>
+            <th scope="col">Nombre / Razón social</th>
+            <th scope="col">Tipo</th>
+            <th scope="col" class="num">Registros</th>
+            <th scope="col" class="num">Total PEN</th>
+            <th scope="col" class="num">Señales</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in contractors %}
+          <tr>
+            <td class="nowrap"><a class="chip" href="/review/contractors/{{ c.ruc }}">{{ c.ruc }}</a></td>
+            <td><a href="/review/contractors/{{ c.ruc }}">{{ c.name_canonical }}</a></td>
+            <td class="nowrap"><span class="tag">{{ c.kind }}</span></td>
+            <td class="num">{{ c.records_count }}</td>
+            <td class="num">S/ {{ "{:,.2f}".format(c.total_pen) }}</td>
+            <td class="num">
+              {% if c.signals_count %}
+              <a class="badge badge--pending" href="/review/signals?contractor_ruc={{ c.ruc }}">{{ c.signals_count }}</a>
+              {% else %}0{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
   {% endif %}
 {% else %}
-  <p class="muted small">Los resultados aparecen mientras escribes. Sin JavaScript, pulsa «Buscar».</p>
+  <p class="muted small">Busca por nombre, cargo o RUC (El Peruano, gob.pe y SEACE/CONOSCE).</p>
 {% endif %}
 </section>

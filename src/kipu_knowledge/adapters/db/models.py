@@ -1002,3 +1002,81 @@ class IntegritySignal(PKMixin, Base):
     evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Casos de investigación, evidencias vinculadas y seguimiento de trámites
+# ---------------------------------------------------------------------------
+
+
+class InvestigationCase(PKMixin, Base):
+    """Expediente de investigación cívica y preparación de SAIP/denuncias (Fase 4)."""
+
+    __tablename__ = "investigation_case"
+
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    watched_entity_id: Mapped[str | None] = mapped_column(
+        ForeignKey("watched_entity.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(400))
+    hypothesis: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[e.CaseStatus] = mapped_column(
+        _enum(e.CaseStatus, "case_status"), default=e.CaseStatus.DRAFT, index=True
+    )
+    priority: Mapped[e.SignalSeverity] = mapped_column(
+        _enum(e.SignalSeverity, "case_priority"), default=e.SignalSeverity.MEDIUM
+    )
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CaseEvidenceItem(PKMixin, Base):
+    """Elemento probatorio vinculado a un caso (señal, compra, funcionario, norma o archivo CAS)."""
+
+    __tablename__ = "case_evidence_item"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("investigation_case.id"), index=True)
+    kind: Mapped[e.CaseEvidenceKind] = mapped_column(
+        _enum(e.CaseEvidenceKind, "case_evidence_kind")
+    )
+    title: Mapped[str] = mapped_column(String(400))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    signal_id: Mapped[str | None] = mapped_column(ForeignKey("integrity_signal.id"), index=True)
+    procurement_record_id: Mapped[str | None] = mapped_column(
+        ForeignKey("procurement_record.id"), index=True
+    )
+    official_snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("gobpe_official_snapshot.id"), index=True
+    )
+    gobpe_norm_id: Mapped[str | None] = mapped_column(ForeignKey("gobpe_norm.id"), index=True)
+    artifact_version_id: Mapped[str | None] = mapped_column(ForeignKey("artifact_version.id"))
+    file_name: Mapped[str | None] = mapped_column(String(300))
+    file_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    source_url: Mapped[str | None] = mapped_column(String(500))
+    event_date: Mapped[date | None] = mapped_column(Date, index=True)
+    amount: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str | None] = mapped_column(String(10))
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CaseFiling(PKMixin, Base):
+    """Trámite formal (SAIP Ley 27806, Contraloría, PCM, OCI, Fiscalía) y control de plazos."""
+
+    __tablename__ = "case_filing"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("investigation_case.id"), index=True)
+    channel: Mapped[e.FilingChannel] = mapped_column(_enum(e.FilingChannel, "filing_channel"))
+    recipient_entity: Mapped[str] = mapped_column(String(300))
+    tracking_code: Mapped[str | None] = mapped_column(String(120), index=True)
+    subject: Mapped[str] = mapped_column(String(500))
+    status: Mapped[e.FilingStatus] = mapped_column(
+        _enum(e.FilingStatus, "filing_status"), default=e.FilingStatus.DRAFT, index=True
+    )
+    filed_date: Mapped[date | None] = mapped_column(Date, index=True)
+    legal_deadline_days: Mapped[int] = mapped_column(Integer, default=10)
+    due_date: Mapped[date | None] = mapped_column(Date, index=True)
+    responded_date: Mapped[date | None] = mapped_column(Date)
+    response_summary: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

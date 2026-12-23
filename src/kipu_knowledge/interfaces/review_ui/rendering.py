@@ -27,6 +27,8 @@ NAV: tuple[tuple[str, str, str], ...] = (
     ("tasks", "/review", "Tareas"),
     ("dispatch", "/review/dispatch", "Despacho en lote"),
     ("persons", "/review/persons", "Personas"),
+    ("signals", "/review/signals", "Señales"),
+    ("cases", "/review/cases", "Casos"),
     ("crawls", "/review/crawls", "Ingestas"),
     ("history", "/review/history", "Historial"),
 )

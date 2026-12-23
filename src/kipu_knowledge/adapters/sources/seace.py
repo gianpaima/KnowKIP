@@ -112,7 +112,7 @@ _CONOSCE_COLUMNS = {
 _8UIT_LOCK = threading.Lock()
 _8UIT_LAST_CALL = 0.0
 _8UIT_COOLDOWN_UNTIL = 0.0
-_8UIT_SPACING_SECONDS = 0.4
+_8UIT_SPACING_SECONDS = 0.8
 _8UIT_COOLDOWN_SECONDS = 120.0
 
 
@@ -717,8 +717,9 @@ class SeaceAdapter:
                 )
             )
             total_declared, page_rows = parse_minor_list(body)
+            detail_blocked = False
             for rec in page_rows:
-                if fetch_details:
+                if fetch_details and not detail_blocked:
                     _throttle_8uit()
                     d_url = f"{SEACE_8UIT_API}/contrataciones/listar-completo"
                     d_status, _, d_body, d_cap = fetch_bytes(
@@ -730,11 +731,8 @@ class SeaceAdapter:
                     )
                     if d_status == 403:
                         _8UIT_COOLDOWN_UNTIL = time.monotonic() + _8UIT_COOLDOWN_SECONDS
-                        raise CivicHttpError(
-                            "El SEACE ≤ 8 UIT devolvió HTTP 403 en detalle.",
-                            status_code=403,
-                        )
-                    if d_status == 200:
+                        detail_blocked = True
+                    elif d_status == 200:
                         captures.append(
                             RawCaptureBlob(
                                 url=d_cap.requested_url or d_url,
@@ -745,7 +743,7 @@ class SeaceAdapter:
                         )
                         rec = parse_minor_detail(d_body)
                 contracts.append(rec)
-            if len(contracts) >= total_declared or not page_rows:
+            if detail_blocked or len(contracts) >= total_declared or not page_rows:
                 break
 
         return SeaceMinorBatch(

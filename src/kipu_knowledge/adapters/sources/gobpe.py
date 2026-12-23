@@ -25,6 +25,7 @@ from kipu_knowledge.domain.civic_models import (
     GobpeOfficialsBatch,
     RawCaptureBlob,
 )
+from kipu_knowledge.domain.normalization import normalize_person_name
 
 GOBPE_BASE = "https://www.gob.pe"
 
@@ -104,11 +105,13 @@ def parse_gobpe_date(raw: str | None) -> date | None:
 
 
 def _extract_roles_from_html(html_bytes: bytes | None) -> dict[str, tuple[str, str]]:
-    """Extrae `{nombre_lower: (cargo, profile_url)}` desde la hoja HTML de funcionarios."""
+    """Extrae `{nombre_normalizado: (cargo, profile_url)}` desde la hoja HTML de funcionarios."""
     if not html_bytes:
         return {}
     try:
-        doc = lxml_html.fromstring(html_bytes)
+        # Decodificar explícitamente en UTF-8: lxml asume Latin-1 sobre bytes sin <meta charset>
+        # temprano y corrompía tildes ("DirecciÃ³n"), rompiendo además el cruce con el JSON.
+        doc = lxml_html.fromstring(html_bytes.decode("utf-8", errors="replace"))
     except Exception:
         return {}
     container = doc.xpath("//div[contains(@class, 'officials-index')]")
@@ -129,7 +132,9 @@ def _extract_roles_from_html(html_bytes: bytes | None) -> dict[str, tuple[str, s
             continue
         name_card = raw_lines[0]
         role_card = raw_lines[1] if len(raw_lines) > 1 else ""
-        mapping[name_card.lower()] = (role_card, urllib.parse.urljoin(GOBPE_BASE, href))
+        key = normalize_person_name(name_card)
+        if key:
+            mapping[key] = (role_card, urllib.parse.urljoin(GOBPE_BASE, href))
     return mapping
 
 
@@ -149,7 +154,7 @@ def parse_officials_page(
         if not name:
             continue
         dni_raw = str(raw.get("num_document") or "").strip() or None
-        role_from_html, profile_from_html = role_map.get(name.lower(), ("", ""))
+        role_from_html, profile_from_html = role_map.get(normalize_person_name(name), ("", ""))
         role_title = str(raw.get("role") or role_from_html or "").strip()
         profile_url = str(raw.get("profile_url") or profile_from_html or "").strip() or None
         started_raw = str(raw.get("started_at") or "").strip() or None

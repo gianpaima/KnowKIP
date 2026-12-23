@@ -279,16 +279,17 @@ def test_gobpe_officials_dni_corroboration_and_v1_privacy(ingested_session, stor
         }
     ).encode()
     html_bytes = (
-        b"<div class='officials-index'>"
-        b"<div><a href='/institucion/serfor/funcionarios/1-ana'>ANA MARIA LOPEZ</a>"
-        b"<p>Directora de Administracion</p></div>"
-        b"<div><a href='/institucion/serfor/funcionarios/2-carlos'>CARLOS PEREZ DIAZ</a>"
-        b"<p>Jefe de Logistica</p></div>"
-        b"</div>"
-    )
+        "<div class='officials-index'>"
+        "<div><a href='/institucion/serfor/funcionarios/1-ana'>ANA MARÍA LÓPEZ</a>"
+        "<p>Directora de Administración</p></div>"
+        "<div><a href='/institucion/serfor/funcionarios/2-carlos'>CARLOS PÉREZ DÍAZ</a>"
+        "<p>Jefe de Logística</p></div>"
+        "</div>"
+    ).encode("utf-8")
     parsed_off = parse_officials_page(json_bytes, html_bytes)
     assert len(parsed_off) == 2
-    assert parsed_off[0].role_title == "Directora de Administracion"
+    assert parsed_off[0].role_title == "Directora de Administración"
+    assert parsed_off[1].role_title == "Jefe de Logística"
     assert parsed_off[0].started_at == date(2026, 3, 15)
 
     norms_bytes = json.dumps(

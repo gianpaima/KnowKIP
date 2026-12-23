@@ -285,7 +285,7 @@ def test_gobpe_officials_dni_corroboration_and_v1_privacy(ingested_session, stor
         "<div><a href='/institucion/serfor/funcionarios/2-carlos'>CARLOS PÉREZ DÍAZ</a>"
         "<p>Jefe de Logística</p></div>"
         "</div>"
-    ).encode("utf-8")
+    ).encode()
     parsed_off = parse_officials_page(json_bytes, html_bytes)
     assert len(parsed_off) == 2
     assert parsed_off[0].role_title == "Directora de Administración"

@@ -1,25 +1,46 @@
-"""Entorno Alembic: usa DATABASE_URL si está definida; si no, alembic.ini."""
+"""Entorno Alembic: prioriza `DATABASE_URL`, luego override explícito, luego `.env`."""
 
 from __future__ import annotations
 
 import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import make_url
 
 from kipu_knowledge.adapters.db.models import Base
+from kipu_knowledge.config import Settings
+
+_INI_FALLBACK_URL = "postgresql+psycopg://kipu:kipu@localhost:5433/kipu"
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_url = os.environ.get("DATABASE_URL")
-if database_url:
-    config.set_main_option("sqlalchemy.url", database_url)
+
+def _resolve_database_url() -> str:
+    env_url = os.environ.get("DATABASE_URL")
+    if env_url:
+        return env_url
+    configured = config.get_main_option("sqlalchemy.url") or ""
+    if configured and configured != _INI_FALLBACK_URL:
+        return configured
+    return Settings().database_url
+
+
+resolved_url = _resolve_database_url()
+config.set_main_option("sqlalchemy.url", resolved_url)
 
 target_metadata = Base.metadata
+
+
+def _ensure_sqlite_parent(url_str: str) -> None:
+    url = make_url(url_str)
+    if url.drivername.startswith("sqlite") and url.database and url.database != ":memory:":
+        Path(url.database).parent.mkdir(parents=True, exist_ok=True)
 
 
 def run_migrations_offline() -> None:
@@ -36,6 +57,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    _ensure_sqlite_parent(config.get_main_option("sqlalchemy.url") or "")
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
@@ -45,7 +67,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            render_as_batch=True,  # necesario para ALTER en SQLite (pruebas)
+            render_as_batch=True,  # necesario para ALTER en SQLite
         )
         with context.begin_transaction():
             context.run_migrations()

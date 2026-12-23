@@ -16,6 +16,8 @@ class Settings(BaseSettings):
 
     artifact_store: str = "fs"  # fs | minio
     artifact_fs_root: Path = Path("var/artifacts")
+    backup_dir: Path = Path("var/backups")
+    cases_dir: Path = Path("var/casos")
 
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "kipu"

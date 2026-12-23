@@ -804,6 +804,89 @@ def web_sources_cmd() -> None:
         typer.echo(f"  {spec.inspection_notes}")
 
 
+@app.command("db-status")
+def db_status_cmd() -> None:
+    """Muestra el motor de BD activo, rutas de almacenamiento y conteos base."""
+    from sqlalchemy import func, select, text
+
+    from kipu_knowledge.adapters.db.models import (
+        LegalDocument,
+        Person,
+        PublicationItem,
+        ReviewTask,
+    )
+    from kipu_knowledge.adapters.db.session import sqlite_db_path
+    from kipu_knowledge.config import get_settings
+    from kipu_knowledge.domain.enums import ReviewTaskStatus
+
+    settings = get_settings()
+    db_file = sqlite_db_path(settings.database_url)
+    with session_scope() as session:
+        dialect = session.get_bind().dialect.name
+        typer.echo(f"motor={dialect}")
+        if db_file is not None:
+            size_mb = db_file.stat().st_size / (1024 * 1024) if db_file.exists() else 0.0
+            fk_on = session.execute(text("PRAGMA foreign_keys")).scalar()
+            journal = session.execute(text("PRAGMA journal_mode")).scalar()
+            typer.echo(
+                f"sqlite={db_file.resolve()} ({size_mb:.2f} MB) "
+                f"foreign_keys={fk_on} journal_mode={journal}"
+            )
+        typer.echo(
+            f"artifact_store={settings.artifact_store} "
+            f"artifact_fs_root={settings.artifact_fs_root} "
+            f"backup_dir={settings.backup_dir}"
+        )
+        pubs = session.scalar(select(func.count()).select_from(PublicationItem)) or 0
+        docs = session.scalar(select(func.count()).select_from(LegalDocument)) or 0
+        persons = session.scalar(select(func.count()).select_from(Person)) or 0
+        open_tasks = (
+            session.scalar(
+                select(func.count())
+                .select_from(ReviewTask)
+                .where(ReviewTask.status == ReviewTaskStatus.PENDING)
+            )
+            or 0
+        )
+        typer.echo(
+            f"publicaciones={pubs} documentos={docs} personas={persons} "
+            f"tareas_abiertas={open_tasks}"
+        )
+
+
+@app.command("backup-db")
+def backup_db_cmd(
+    out: Path | None = typer.Option(
+        None, "--out", help="Directorio destino (por defecto BACKUP_DIR del entorno)"
+    ),
+) -> None:
+    """Genera un respaldo online verificado de la BD SQLite con archivo .sha256."""
+    from kipu_knowledge.adapters.db.session import sqlite_db_path
+    from kipu_knowledge.adapters.db.sqlite_backup import SqliteBackupError, backup_sqlite_database
+    from kipu_knowledge.config import get_settings
+
+    settings = get_settings()
+    db_file = sqlite_db_path(settings.database_url)
+    if db_file is None:
+        typer.secho(
+            "backup-db solo aplica cuando DATABASE_URL apunta a un archivo SQLite local.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(code=1)
+
+    target_dir = out or settings.backup_dir
+    try:
+        result = backup_sqlite_database(db_file, target_dir)
+    except SqliteBackupError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1) from exc
+
+    size_mb = result.byte_length / (1024 * 1024)
+    typer.secho(f"respaldo OK: {result.backup_path} ({size_mb:.2f} MB)", fg=typer.colors.GREEN)
+    typer.echo(f"sha256={result.sha256}")
+    typer.echo(f"manifiesto={result.checksum_path}")
+
+
 @app.command("serve")
 def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
     """Arranca la API + UI de revisión."""

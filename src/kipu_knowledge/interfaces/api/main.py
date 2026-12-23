@@ -447,3 +447,79 @@ def export_jsonld(document_id: str, db: Session = Depends(get_db)) -> Response:
 def export_ttl(document_id: str, db: Session = Depends(get_db)) -> Response:
     code = _resolve_code(document_id, db)
     return Response(export_document_rdf(db, code), media_type="text/turtle")
+
+
+# ---------------------------------------------------------------------------
+# Conectores cívicos: entidades vigiladas, funcionarios gob.pe y compras
+# ---------------------------------------------------------------------------
+
+
+@app.get("/v1/entities")
+def get_watched_entities(db: Session = Depends(get_db)) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_ingest import list_watched_entities
+
+    items = list_watched_entities(db)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/entities/{slug}/officials")
+def get_entity_officials(
+    slug: str,
+    db: Session = Depends(get_db),
+    limit: int = Query(100, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, list_entity_officials
+
+    try:
+        items = list_entity_officials(db, slug, limit=limit, offset=offset)
+    except CivicIngestError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"entity": slug, "items": items, "count": len(items)}
+
+
+@app.get("/v1/entities/{slug}/procurements")
+def get_entity_procurements(
+    slug: str,
+    db: Session = Depends(get_db),
+    source_kind: str | None = None,
+    contractor_ruc: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    q: str | None = None,
+    limit: int = Query(100, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, list_entity_procurements
+
+    try:
+        items = list_entity_procurements(
+            db,
+            slug,
+            source_kind=source_kind,
+            contractor_ruc=contractor_ruc,
+            date_from=date_from,
+            date_to=date_to,
+            query=q,
+            limit=limit,
+            offset=offset,
+        )
+    except CivicIngestError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, f"source_kind inválido: {source_kind}") from exc
+    return {"entity": slug, "items": items, "count": len(items)}
+
+
+@app.get("/v1/contractors/{ruc}")
+def get_contractor(
+    ruc: str,
+    db: Session = Depends(get_db),
+    limit: int = Query(100, le=500),
+) -> dict[str, Any]:
+    from kipu_knowledge.application.civic_ingest import contractor_dossier
+
+    dossier = contractor_dossier(db, ruc, limit=limit)
+    if dossier is None:
+        raise HTTPException(404, f"Contratista no encontrado: {ruc}")
+    return dossier

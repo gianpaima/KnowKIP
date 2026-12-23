@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from kipu_knowledge.adapters.search.backend import PostgresFtsBackend, SqlLikeBackend
 from kipu_knowledge.adapters.sources.elperuano import ElPeruanoSourceAdapter
+from kipu_knowledge.adapters.sources.gobpe import GobpeAdapter
+from kipu_knowledge.adapters.sources.seace import SeaceAdapter
 from kipu_knowledge.config import Settings, get_settings
-from kipu_knowledge.domain.contracts import ArtifactStore
+from kipu_knowledge.domain.contracts import ArtifactStore, GobpeClient, SeaceClient
 
 
 def build_store(settings: Settings | None = None) -> ArtifactStore:
@@ -35,6 +37,14 @@ def build_store(settings: Settings | None = None) -> ArtifactStore:
 
 def build_source_adapter(settings: Settings | None = None) -> ElPeruanoSourceAdapter:
     return ElPeruanoSourceAdapter(settings)
+
+
+def build_gobpe_client(settings: Settings | None = None) -> GobpeClient:
+    return GobpeAdapter(settings)
+
+
+def build_seace_client(settings: Settings | None = None) -> SeaceClient:
+    return SeaceAdapter(settings)
 
 
 def build_search_backend(session: Session) -> PostgresFtsBackend | SqlLikeBackend:

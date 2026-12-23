@@ -45,6 +45,12 @@ EXPECTED_TABLES = {
     "review_task",
     "review_decision",
     "ontology_release",
+    "watched_entity",
+    "gobpe_official_snapshot",
+    "gobpe_norm",
+    "contractor",
+    "procurement_record",
+    "conosce_loaded_period",
 }
 
 

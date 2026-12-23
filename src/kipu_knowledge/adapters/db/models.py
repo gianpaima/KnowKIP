@@ -803,3 +803,161 @@ class OntologyRelease(PKMixin, Base):
     git_commit: Mapped[str | None] = mapped_column(String(64))
     released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     status: Mapped[str] = mapped_column(String(30), default="STABLE")
+
+
+# ---------------------------------------------------------------------------
+# Conectores cívicos: entidades vigiladas, gob.pe y contrataciones SEACE/CONOSCE
+# ---------------------------------------------------------------------------
+
+
+class WatchedEntity(PKMixin, Base):
+    """Entidad pública configurada para vigilancia (p. ej. SERFOR).
+
+    El motor es genérico: cada entidad se registra aquí con sus identificadores
+    en gob.pe, OCDS (`PE-CONSUCODE-...`) y SEACE ≤ 8 UIT (`codigo_entidad`).
+    """
+
+    __tablename__ = "watched_entity"
+
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(300))
+    ruc: Mapped[str] = mapped_column(String(20), index=True)
+    gobpe_slug: Mapped[str | None] = mapped_column(String(100))
+    seace_ocds_id: Mapped[str | None] = mapped_column(String(80))
+    seace_8uit_id: Mapped[str | None] = mapped_column(String(40))
+    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organization.id"), index=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GobpeOfficialSnapshot(PKMixin, Base):
+    """Registro de funcionario extraído del directorio oficial de gob.pe.
+
+    Regla 6: `identifier_value` (DNI) se guarda para corroboración interna con
+    `person_identifier`, jamás se expone en `/v1` ni se proyecta a RDF.
+    """
+
+    __tablename__ = "gobpe_official_snapshot"
+    __table_args__ = (
+        UniqueConstraint(
+            "watched_entity_id",
+            "entry_key",
+            name="uq_gobpe_official_entity_entry",
+        ),
+    )
+
+    watched_entity_id: Mapped[str] = mapped_column(ForeignKey("watched_entity.id"), index=True)
+    entry_key: Mapped[str] = mapped_column(String(64))
+    full_name: Mapped[str] = mapped_column(String(400))
+    name_normalized: Mapped[str] = mapped_column(String(400), index=True)
+    identifier_value: Mapped[str | None] = mapped_column(String(40), index=True)
+    role_title: Mapped[str] = mapped_column(String(500), default="")
+    started_at_raw: Mapped[str | None] = mapped_column(String(100))
+    started_at: Mapped[date | None] = mapped_column(Date, index=True)
+    resolution_raw: Mapped[str | None] = mapped_column(String(400))
+    email: Mapped[str | None] = mapped_column(String(250))
+    phone: Mapped[str | None] = mapped_column(String(120))
+    profile_url: Mapped[str | None] = mapped_column(String(500))
+    person_id: Mapped[str | None] = mapped_column(ForeignKey("person.id"), index=True)
+    artifact_version_id: Mapped[str | None] = mapped_column(ForeignKey("artifact_version.id"))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GobpeNorm(PKMixin, Base):
+    """Norma listada en `gob.pe` para una entidad vigilada."""
+
+    __tablename__ = "gobpe_norm"
+    __table_args__ = (
+        UniqueConstraint("watched_entity_id", "external_id", name="uq_gobpe_norm_entity_ext"),
+    )
+
+    watched_entity_id: Mapped[str] = mapped_column(ForeignKey("watched_entity.id"), index=True)
+    external_id: Mapped[str] = mapped_column(String(100))
+    code: Mapped[str | None] = mapped_column(String(300), index=True)
+    title: Mapped[str] = mapped_column(String(1000))
+    doc_type: Mapped[str | None] = mapped_column(String(200))
+    published_date: Mapped[date | None] = mapped_column(Date, index=True)
+    published_raw: Mapped[str | None] = mapped_column(String(100))
+    issuer: Mapped[str | None] = mapped_column(String(400))
+    summary: Mapped[str | None] = mapped_column(Text)
+    page_url: Mapped[str | None] = mapped_column(String(500))
+    pdf_url: Mapped[str | None] = mapped_column(String(500))
+    artifact_version_id: Mapped[str | None] = mapped_column(ForeignKey("artifact_version.id"))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Contractor(PKMixin, Base):
+    """Proveedor / contratista unificado por RUC o código de extranjero."""
+
+    __tablename__ = "contractor"
+
+    ruc: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    name_canonical: Mapped[str] = mapped_column(String(500))
+    name_normalized: Mapped[str] = mapped_column(String(500), index=True)
+    kind: Mapped[e.ContractorKind] = mapped_column(
+        _enum(e.ContractorKind, "contractor_kind"), default=e.ContractorKind.OTHER
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProcurementRecord(PKMixin, Base):
+    """Registro unificado de contratación pública (OCDS, ≤ 8 UIT o CONOSCE).
+
+    `watched_entity_id` puede ser nulo cuando el registro se incorporó al
+    investigar un RUC de proveedor en otras entidades del Estado.
+    """
+
+    __tablename__ = "procurement_record"
+    __table_args__ = (
+        UniqueConstraint("source_kind", "external_key", name="uq_procurement_source_ext"),
+        Index("ix_procurement_entity_date", "entity_ruc", "issued_date"),
+        Index("ix_procurement_contractor_date", "contractor_ruc", "issued_date"),
+        Index("ix_procurement_kind_period", "source_kind", "period"),
+    )
+
+    source_kind: Mapped[e.ProcurementKind] = mapped_column(
+        _enum(e.ProcurementKind, "procurement_kind")
+    )
+    external_key: Mapped[str] = mapped_column(String(200))
+    watched_entity_id: Mapped[str | None] = mapped_column(
+        ForeignKey("watched_entity.id"), index=True
+    )
+    entity_ruc: Mapped[str | None] = mapped_column(String(20), index=True)
+    entity_name: Mapped[str | None] = mapped_column(String(400))
+    contractor_id: Mapped[str | None] = mapped_column(ForeignKey("contractor.id"), index=True)
+    contractor_ruc: Mapped[str | None] = mapped_column(String(32), index=True)
+    contractor_name: Mapped[str | None] = mapped_column(String(500))
+    nomenclature: Mapped[str | None] = mapped_column(String(300), index=True)
+    order_type: Mapped[str | None] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    object_type: Mapped[str | None] = mapped_column(String(120))
+    method: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str | None] = mapped_column(String(120))
+    outcome: Mapped[str | None] = mapped_column(String(120))
+    amount: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(10), default="PEN")
+    reserved_amount: Mapped[bool] = mapped_column(default=False)
+    issued_date: Mapped[date | None] = mapped_column(Date, index=True)
+    period: Mapped[str | None] = mapped_column(String(7), index=True)
+    area_usuaria: Mapped[str | None] = mapped_column(String(300))
+    tenderers_count: Mapped[int | None] = mapped_column(Integer)
+    source_url: Mapped[str | None] = mapped_column(String(500))
+    documents_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    details_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    artifact_version_id: Mapped[str | None] = mapped_column(ForeignKey("artifact_version.id"))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ConosceLoadedPeriod(PKMixin, Base):
+    """Bitácora de meses CONOSCE procesados por alcance (entidad o contratista)."""
+
+    __tablename__ = "conosce_loaded_period"
+    __table_args__ = (UniqueConstraint("period", "scope_key", name="uq_conosce_period_scope"),)
+
+    period: Mapped[str] = mapped_column(String(7), index=True)
+    scope_key: Mapped[str] = mapped_column(String(120), index=True)
+    source_kind: Mapped[str] = mapped_column(String(40))
+    rows_matched: Mapped[int] = mapped_column(Integer, default=0)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

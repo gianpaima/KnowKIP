@@ -887,6 +887,265 @@ def backup_db_cmd(
     typer.echo(f"manifiesto={result.checksum_path}")
 
 
+@app.command("entity-add")
+def entity_add_cmd(
+    slug: str = typer.Argument(..., help="Identificador corto (p. ej. serfor)"),
+    name: str = typer.Option(..., "--name", help="Nombre oficial de la entidad"),
+    ruc: str = typer.Option(..., "--ruc", help="RUC de la entidad (11 dígitos)"),
+    gobpe_slug: str | None = typer.Option(None, "--gobpe-slug", help="Sigla en gob.pe"),
+    seace_ocds_id: str | None = typer.Option(
+        None, "--seace-ocds-id", help="ID OCDS (p. ej. PE-CONSUCODE-201186)"
+    ),
+    seace_8uit_id: str | None = typer.Option(
+        None, "--seace-8uit-id", help="Código interno SEACE ≤ 8 UIT (p. ej. 23308)"
+    ),
+) -> None:
+    """Registra o actualiza una entidad pública vigilada (ADR-0010)."""
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, register_watched_entity
+
+    with session_scope() as session:
+        try:
+            entity, created = register_watched_entity(
+                session,
+                slug=slug,
+                name=name,
+                ruc=ruc,
+                gobpe_slug=gobpe_slug,
+                seace_ocds_id=seace_ocds_id,
+                seace_8uit_id=seace_8uit_id,
+            )
+        except CivicIngestError as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+        action = "registrada" if created else "actualizada"
+        typer.secho(
+            f"entidad {action}: {entity.slug} ({entity.ruc}) — {entity.name}", fg=typer.colors.GREEN
+        )
+
+
+@app.command("entity-list")
+def entity_list_cmd() -> None:
+    """Lista las entidades vigiladas y sus conteos de funcionarios, normas y compras."""
+    from kipu_knowledge.application.civic_ingest import list_watched_entities
+
+    with session_scope() as session:
+        rows = list_watched_entities(session)
+    if not rows:
+        typer.echo("No hay entidades vigiladas registradas. Usa `kipu entity-add`.")
+        return
+    for row in rows:
+        c = row["counts"]
+        typer.echo(
+            f"{row['slug']} | RUC {row['ruc']} | {row['name']} | "
+            f"funcionarios={c['officials']} normas={c['norms']} compras={c['procurements']}"
+        )
+
+
+@app.command("sync-gobpe-officials")
+def sync_gobpe_officials_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    max_pages: int = typer.Option(50, "--max-pages", help="Máximo de hojas del directorio"),
+) -> None:
+    """Descarga y archiva en CAS el directorio de funcionarios de gob.pe."""
+    from kipu_knowledge.adapters.sources.curl_http import CivicHttpError
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, sync_gobpe_officials
+    from kipu_knowledge.bootstrap import build_gobpe_client
+
+    with session_scope() as session:
+        try:
+            summary = sync_gobpe_officials(
+                session, build_store(), build_gobpe_client(), slug, max_pages=max_pages
+            )
+        except (CivicIngestError, CivicHttpError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"gob.pe funcionarios ({summary.entity_slug}): nuevos={summary.created} "
+        f"actualizados={summary.updated} artefactos_cas={summary.artifacts_stored}",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("sync-gobpe-norms")
+def sync_gobpe_norms_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    term: str = typer.Option("", "--term", help="Palabra clave opcional"),
+    date_from: str = typer.Option("", "--desde", help="Fecha inicial DD-MM-AAAA"),
+    date_to: str = typer.Option("", "--hasta", help="Fecha final DD-MM-AAAA"),
+    limit: int = typer.Option(100, "--limit", help="Límite de normas (máx. 500)"),
+) -> None:
+    """Descarga y archiva en CAS normas recientes de la entidad desde gob.pe."""
+    from kipu_knowledge.adapters.sources.curl_http import CivicHttpError
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, sync_gobpe_norms
+    from kipu_knowledge.bootstrap import build_gobpe_client
+
+    with session_scope() as session:
+        try:
+            summary = sync_gobpe_norms(
+                session,
+                build_store(),
+                build_gobpe_client(),
+                slug,
+                term=term,
+                date_from=date_from,
+                date_to=date_to,
+                limit=limit,
+            )
+        except (CivicIngestError, CivicHttpError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"gob.pe normas ({summary.entity_slug}): nuevas={summary.created} "
+        f"actualizadas={summary.updated} artefactos_cas={summary.artifacts_stored}",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("sync-seace-ocds")
+def sync_seace_ocds_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    year: int | None = typer.Option(None, "--year", help="Año de convocatoria"),
+    query: str = typer.Option("", "--query", help="Texto exacto opcional"),
+    max_pages: int = typer.Option(10, "--max-pages", help="Máximo de páginas (50 por página)"),
+    details: bool = typer.Option(False, "--details", help="Descargar detalle completo por proceso"),
+) -> None:
+    """Descarga procedimientos de selección OCDS del OECE para una entidad vigilada."""
+    from kipu_knowledge.adapters.sources.curl_http import CivicHttpError
+    from kipu_knowledge.application.civic_ingest import CivicIngestError, sync_seace_ocds
+    from kipu_knowledge.bootstrap import build_seace_client
+
+    with session_scope() as session:
+        try:
+            summary = sync_seace_ocds(
+                session,
+                build_store(),
+                build_seace_client(),
+                slug,
+                year=year,
+                query=query,
+                max_pages=max_pages,
+                fetch_details=details,
+            )
+        except (CivicIngestError, CivicHttpError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"SEACE OCDS ({summary.entity_slug}): nuevos={summary.created} "
+        f"actualizados={summary.updated} artefactos_cas={summary.artifacts_stored}",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("sync-seace-8uit")
+def sync_seace_8uit_cmd(
+    slug: str = typer.Argument(..., help="Slug de la entidad vigilada"),
+    query: str = typer.Option("", "--query", help="Palabra clave opcional"),
+    max_pages: int = typer.Option(10, "--max-pages", help="Máximo de páginas (50 por página)"),
+    details: bool = typer.Option(
+        False, "--details", help="Consultar detalle de ítems y proveedor (espaciado 0,4 s)"
+    ),
+) -> None:
+    """Descarga contrataciones menores ≤ 8 UIT del SEACE para una entidad vigilada."""
+    from kipu_knowledge.adapters.sources.curl_http import CivicHttpError
+    from kipu_knowledge.application.civic_ingest import (
+        CivicIngestError,
+        sync_seace_minor_contracts,
+    )
+    from kipu_knowledge.bootstrap import build_seace_client
+
+    with session_scope() as session:
+        try:
+            summary = sync_seace_minor_contracts(
+                session,
+                build_store(),
+                build_seace_client(),
+                slug,
+                query=query,
+                max_pages=max_pages,
+                fetch_details=details,
+            )
+        except (CivicIngestError, CivicHttpError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"SEACE ≤8 UIT ({summary.entity_slug}): nuevos={summary.created} "
+        f"actualizados={summary.updated} artefactos_cas={summary.artifacts_stored}",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("import-conosce")
+def import_conosce_cmd(
+    entity: str | None = typer.Option(None, "--entity", help="Slug de entidad vigilada"),
+    contractor_ruc: list[str] = typer.Option(
+        [], "--contractor-ruc", help="RUC de proveedor para cruce entre entidades (repetible)"
+    ),
+    xlsx: Path | None = typer.Option(None, "--xlsx", help="Archivo Excel CONOSCE local"),
+    from_sqlite: Path | None = typer.Option(
+        None, "--from-sqlite", help="Importar desde un ordenes.sqlite existente (solo lectura)"
+    ),
+    period: str = typer.Option("", "--period", help="Mes AAAA-MM (descarga online o --xlsx)"),
+    period_from: str = typer.Option("", "--desde", help="Periodo inicial AAAA-MM (--from-sqlite)"),
+    period_to: str = typer.Option("", "--hasta", help="Periodo final AAAA-MM (--from-sqlite)"),
+) -> None:
+    """Importa órdenes CONOSCE filtradas por entidad vigilada y/o RUC de proveedor."""
+    from kipu_knowledge.adapters.sources.curl_http import CivicHttpError
+    from kipu_knowledge.application.civic_ingest import (
+        CivicIngestError,
+        import_conosce_from_source,
+    )
+    from kipu_knowledge.bootstrap import build_seace_client
+
+    with session_scope() as session:
+        try:
+            summary = import_conosce_from_source(
+                session,
+                build_seace_client(),
+                entity_slug=entity,
+                contractor_rucs=set(contractor_ruc) if contractor_ruc else None,
+                xlsx_path=xlsx,
+                sqlite_path=from_sqlite,
+                period=period,
+                period_from=period_from,
+                period_to=period_to,
+            )
+        except (CivicIngestError, CivicHttpError) as exc:
+            typer.secho(str(exc), fg=typer.colors.RED)
+            raise typer.Exit(code=1) from exc
+    typer.secho(
+        f"CONOSCE ({summary.source}): nuevos={summary.created} actualizados={summary.updated}",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("contractor")
+def contractor_cmd(
+    ruc: str = typer.Argument(..., help="RUC del contratista"),
+    limit: int = typer.Option(20, "--limit", help="Máximo de registros recientes a mostrar"),
+) -> None:
+    """Muestra el historial consolidado de un contratista en todas las entidades cargadas."""
+    from kipu_knowledge.application.civic_ingest import contractor_dossier
+
+    with session_scope() as session:
+        dossier = contractor_dossier(session, ruc, limit=limit)
+    if dossier is None:
+        typer.secho(f"No hay registros cargados para el contratista {ruc}.", fg=typer.colors.YELLOW)
+        raise typer.Exit(code=1)
+    typer.echo(f"{dossier['ruc']} — {dossier['name_canonical']} ({dossier['kind']})")
+    for row in dossier["totals_by_entity"]:
+        typer.echo(
+            f"  entidad={row['entity_name']} ({row['entity_ruc']}) | "
+            f"registros={row['records_count']} | total={row['currency']} {row['total_amount']:,.2f}"
+        )
+    typer.echo(f"últimos {len(dossier['records'])} registros:")
+    for rec in dossier["records"]:
+        amt = f"{rec['currency']} {rec['amount']:,.2f}" if rec["amount"] is not None else "—"
+        typer.echo(
+            f"  [{rec['issued_date'] or 's/f'}] {rec['source_kind']} | "
+            f"{rec['nomenclature'] or '-'} | {amt} | {rec['description'][:90]}"
+        )
+
+
 @app.command("serve")
 def serve(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
     """Arranca la API + UI de revisión."""

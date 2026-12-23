@@ -19,6 +19,8 @@ class RepresentationType(StrEnum):
     # son las páginas del recorrido (cada una con su requested_url), no
     # correcciones sucesivas de un mismo documento.
     LISTING = "LISTING"
+    JSON = "JSON"
+    XLSX = "XLSX"
 
 
 class SourceAuthority(StrEnum):
@@ -333,8 +335,29 @@ class EntityKind(StrEnum):
     PERSON_MENTION = "person_mention"
     PERSONNEL_EVENT = "personnel_event"
     POSITION = "position"
+    PROCUREMENT_RECORD = "procurement_record"
     ROLE_ASSIGNMENT = "role_assignment"
+    WATCHED_ENTITY = "watched_entity"
     WEB_PERSON_MENTION = "web_person_mention"
+    CONTRACTOR = "contractor"
+    GOBPE_OFFICIAL_SNAPSHOT = "gobpe_official_snapshot"
+
+
+class ProcurementKind(StrEnum):
+    """Origen de un registro de contratación pública (ADR-0010)."""
+
+    OCDS_PROCESS = "OCDS_PROCESS"  # Contrataciones Abiertas OECE (SEACE 2/3)
+    MINOR_8UIT = "MINOR_8UIT"  # Contrataciones menores o iguales a 8 UIT (prod6)
+    CONOSCE_ORDER = "CONOSCE_ORDER"  # Órdenes de compra y servicio (CONOSCE)
+
+
+class ContractorKind(StrEnum):
+    """Clasificación del contratista según su código identificador."""
+
+    RUC_10 = "RUC_10"  # Persona natural con negocio / locador
+    RUC_20 = "RUC_20"  # Persona jurídica
+    FOREIGN = "FOREIGN"  # Contratista extranjero (p. ej. L0000000030)
+    OTHER = "OTHER"
 
 
 class CrawlRunStatus(StrEnum):

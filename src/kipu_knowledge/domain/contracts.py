@@ -204,3 +204,65 @@ class SearchBackend(Protocol):
     def index_document(self, document_id: str) -> None: ...
 
     def search(self, query: str, limit: int = 20) -> Sequence[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class GobpeClient(Protocol):
+    """Puerto para consultar gob.pe (directorio de funcionarios y normas)."""
+
+    def fetch_officials(self, slug: str, *, max_pages: int = 50) -> Any: ...
+
+    def fetch_norms(
+        self,
+        slug: str,
+        *,
+        term: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        limit: int = 100,
+    ) -> Any: ...
+
+
+@runtime_checkable
+class SeaceClient(Protocol):
+    """Puerto para consultar SEACE (OCDS, ≤ 8 UIT y CONOSCE)."""
+
+    def fetch_ocds_processes(
+        self,
+        *,
+        entity_ocds_id: str = "",
+        year: int | None = None,
+        query: str = "",
+        max_pages: int = 10,
+        fetch_details: bool = False,
+    ) -> Any: ...
+
+    def fetch_minor_contracts(
+        self,
+        *,
+        entity_seace_id: str = "",
+        query: str = "",
+        max_pages: int = 10,
+        fetch_details: bool = False,
+    ) -> Any: ...
+
+    def download_conosce_month(self, period: str, dest_dir: Path) -> Path: ...
+
+    def iter_conosce_xlsx(
+        self,
+        path: Path,
+        *,
+        period: str,
+        entity_rucs: set[str] | None = None,
+        contractor_rucs: set[str] | None = None,
+    ) -> Iterator[Any]: ...
+
+    def iter_conosce_sqlite(
+        self,
+        sqlite_path: Path,
+        *,
+        entity_rucs: set[str] | None = None,
+        contractor_rucs: set[str] | None = None,
+        period_from: str = "",
+        period_to: str = "",
+    ) -> Iterator[Any]: ...
